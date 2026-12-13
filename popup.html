@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-Hant" data-site="bili">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>清流 · AI 推薦過濾</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<header>
+  <span class="mark" aria-hidden="true"><i></i></span>
+  <div><h1>清流</h1><small>AI 推薦過濾</small></div>
+  <nav aria-label="網站">
+    <button data-site="bili" aria-pressed="true">B站</button>
+    <button data-site="x" aria-pressed="false">X</button>
+    <button data-site="yt" aria-pressed="false">YT</button>
+    <button data-site="fb" aria-pressed="false">FB</button>
+    <button data-site="ig" aria-pressed="false">IG</button>
+    <button data-site="th" aria-pressed="false">Th</button>
+  </nav>
+  <label class="switch"><span id="master">過濾中</span><input type="checkbox" id="enabled" role="switch" aria-label="啟用過濾"><i></i></label>
+</header>
+<main>
+  <section id="stats">
+    <div><strong id="count">—</strong>本頁已隱藏</div>
+    <div><strong id="waiting">—</strong>本頁待回饋</div>
+    <div><strong id="success">0</strong>今日已回饋</div>
+  </section>
+  <div class="bar" role="group" aria-label="功能">
+    <button data-view="panel" class="selected">過濾設定</button>
+    <button data-view="advanced">進階設定</button>
+    <button data-view="preview">本頁命中</button>
+    <button data-view="history">回饋記錄</button>
+  </div>
+  <p id="notice" role="status" hidden></p>
+  <div id="panel">
+    <section>
+      <h2>本機隱藏</h2>
+      <div class="line scopes">
+        <label><input type="checkbox" id="home">首頁推薦</label>
+        <label><input type="checkbox" id="play">播放頁推薦</label>
+      </div>
+      <div class="line limits">
+        <label for="mode">隱藏條件</label>
+        <select id="mode">
+          <option value="title">只看標題</option>
+          <option value="both">標題或 B 站 AI 標註</option>
+          <option value="label">只看 B 站 AI 標註</option>
+        </select>
+      </div>
+      <p id="ytHint" hidden>支援標題、卡片標註與背景匿名查驗影片頁「變造或合成的內容」宣告（不寫入觀看紀錄）。</p>
+      <div id="ytInspectRow" hidden>
+        <label class="check"><input type="checkbox" id="ytInspect">背景查驗影片「變造或合成的內容」標註</label>
+      </div>
+      <div id="fbSurveyRow" hidden>
+        <label class="check"><input type="checkbox" id="fbAutoGroup">自動隱藏 AI 社團（關閉時於「本頁命中」手動屏蔽）</label>
+        <label class="check"><input type="checkbox" id="fbHideSurvey">靜默隱藏「你為什麼不感興趣？」回饋卡片</label>
+        <label class="check"><input type="checkbox" id="fbAds">過濾 AI 相關贊助廣告（先選「沒興趣」再關，不擋一般廣告）</label>
+      </div>
+      <div id="igRow" hidden>
+        <label class="check"><input type="checkbox" id="igHideSurvey">靜默隱藏「已隱藏／你為什麼不感興趣？」回饋卡片</label>
+        <label class="check"><input type="checkbox" id="igAds">過濾 AI 相關贊助廣告（僅點「沒興趣」，不擋一般廣告）</label>
+      </div>
+      <div id="thRow" hidden>
+        <label class="check"><input type="checkbox" id="thHideSurvey">靜默隱藏「已隱藏串文／你為什麼不感興趣？」回饋卡片</label>
+        <label class="check"><input type="checkbox" id="thAds">過濾 AI 相關贊助廣告（僅點「不感興趣」，不擋一般廣告）</label>
+      </div>
+      <p id="labelStatus"></p>
+    </section>
+    <section>
+      <label class="switch"><b>自動送出「內容不感興趣」</b><input id="auto" type="checkbox" role="switch"><i></i></label>
+      <div id="batchRow" hidden>
+        <label class="check"><input type="checkbox" id="silentBatch">靜默批次回饋（快速連滑直接送出，不彈選單）</label>
+      </div>
+      <div class="line limits">
+        <label for="feedbackMode">回饋條件</label>
+        <select id="feedbackMode">
+          <option value="title">只回饋標題命中</option>
+          <option value="titleMode">僅在只看標題模式啟用</option>
+          <option value="label">只回饋 B 站 AI 標註</option>
+          <option value="both">標題或 B 站 AI 標註</option>
+          <option value="and">標題與標註都命中</option>
+          <option value="same">跟隨本機隱藏</option>
+          <option value="custom">自訂回饋關鍵字</option>
+        </select>
+      </div>
+      <p id="explain"></p>
+      <p id="state"></p>
+      <div class="line actions">
+        <button class="primary" id="flush" hidden>立即批次送出</button>
+        <button class="primary" id="resume" hidden>恢復自動回饋</button>
+      </div>
+    </section>
+  </div>
+  <div id="advanced" hidden>
+    <section>
+      <h2>自動回饋範圍</h2>
+      <div class="line scopes">
+        <label><input type="checkbox" id="feedbackHome">首頁推薦</label>
+        <label><input type="checkbox" id="feedbackPlay">播放頁推薦</label>
+      </div>
+      <label class="check"><input type="checkbox" id="onlyHidden">只對已隱藏的影片送出回饋</label>
+      <p id="scopeNote"></p>
+    </section>
+    <section>
+      <h2>頻率與上限</h2>
+      <div class="line limits">
+        <label for="interval">自動回饋間隔</label>
+        <select id="interval"><option value="1">1 秒</option><option value="2">2 秒</option><option value="3">3 秒</option><option value="5">5 秒</option><option value="8">8 秒</option><option value="15">15 秒</option><option value="30">30 秒</option><option value="60">1 分鐘</option><option value="120">2 分鐘</option></select>
+      </div>
+      <div class="line limits">
+        <label for="limit">每日送出上限（1–500）</label>
+        <input type="number" id="limit" min="1" max="500" step="1" required>
+      </div>
+      <div class="line limits" id="labelFrequency">
+        <label for="labelInterval">AI 標註查詢間隔</label>
+        <select id="labelInterval"><option value="2">2 秒</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option></select>
+      </div>
+    </section>
+    <section>
+      <details id="rules">
+        <summary>標題、回饋關鍵字與例外</summary>
+        <label class="check"><input type="checkbox" id="builtIn">內建 AI 關鍵字</label>
+        <p>比對標題，例如 AI、人工智慧、大模型、ChatGPT、DeepSeek、ComfyUI。自訂詞為部分符合，以換行或逗號分隔，例外優先。</p>
+        <label for="extra">額外標題關鍵字</label>
+        <textarea id="extra" rows="2" maxlength="3000" placeholder="例如　豆包、即夢、可靈"></textarea>
+        <label for="except">全域例外 · 不隱藏也不回饋</label>
+        <textarea id="except" rows="2" maxlength="3000" placeholder="例如　AI 安全、遊戲 AI"></textarea>
+        <label for="feedbackKeywords">自訂回饋關鍵字</label>
+        <p>只有回饋條件選用「自訂回饋關鍵字」時生效。清單留空就不送出。</p>
+        <textarea id="feedbackKeywords" rows="2" maxlength="3000" placeholder="例如　AI 翻唱、AI繪圖"></textarea>
+        <label for="feedbackExcept">回饋例外 · 仍可隱藏</label>
+        <textarea id="feedbackExcept" rows="2" maxlength="3000" placeholder="例如　教學、評測"></textarea>
+        <div class="line"><button id="resetAllow">清空保留名單</button><button id="resetSources" hidden>清空屏蔽社團</button><button class="primary" id="save">儲存規則</button></div>
+      </details>
+    </section>
+  </div>
+  <div id="preview" hidden>
+    <p id="previewHint"></p>
+    <section id="matches"></section>
+  </div>
+  <div id="history" hidden>
+    <p id="usage"></p>
+    <section id="logs"></section>
+  </div>
+</main>
+<footer id="footer"></footer>
+<dialog id="ytRisk">
+  <h2>啟用 YouTube 自動回饋？</h2>
+  <p>清流會在目前頻道的推薦卡片選單點選「不感興趣」，影響日後的推薦。這不會封鎖頻道。</p>
+  <p>YouTube 條款限制自動操作。請確認有權使用此功能，否則建議維持本機隱藏。復原只能使用 YouTube 當下提供的按鈕。</p>
+  <p><a target="_blank" rel="noreferrer" href="https://www.youtube.com/static?template=terms">YouTube 服務條款</a></p>
+  <div class="line"><button id="ytRefuse" class="primary" autofocus>維持本機隱藏</button><button id="ytAccept">了解風險並啟用</button></div>
+</dialog>
+<dialog id="fbRisk">
+  <h2>啟用 Facebook 自動回饋？</h2>
+  <p>清流會在動態貼文選單自動點選「沒興趣」（或「顯示較少內容／隱藏貼文」），影響日後的推薦。預設只對未追蹤的推薦貼文送出，不影響好友與已追蹤社團。</p>
+  <p>Meta 條款限制自動操作。建議維持本機隱藏；若要復原，請使用 Facebook 當下提供的復原按鈕。</p>
+  <p><a target="_blank" rel="noreferrer" href="https://www.facebook.com/terms">查看 Facebook 服務條款</a></p>
+  <div class="line"><button id="fbRefuse" class="primary" autofocus>維持本機隱藏</button><button id="fbAccept">了解風險並啟用</button></div>
+</dialog>
+<dialog id="igRisk">
+  <h2>啟用 Instagram 自動回饋？</h2>
+  <p>清流會在首頁推薦貼文選單自動點選「沒興趣」，影響日後的推薦。預設只對未追蹤的推薦貼文送出，不影響追蹤中帳號與一般廣告。</p>
+  <p>Meta 條款限制自動操作。建議維持本機隱藏；若要復原，請使用 Instagram 當下提供的復原按鈕。</p>
+  <p><a target="_blank" rel="noreferrer" href="https://help.instagram.com/581066165581870">查看 Instagram 使用條款</a></p>
+  <div class="line"><button id="igRefuse" class="primary" autofocus>維持本機隱藏</button><button id="igAccept">了解風險並啟用</button></div>
+</dialog>
+<dialog id="thRisk">
+  <h2>啟用 Threads 自動回饋？</h2>
+  <p>清流會在「為你推薦」串文選單自動點選「不感興趣」，影響日後的推薦。預設不對「追蹤中」分頁送出，也不影響一般廣告。</p>
+  <p>Meta 條款限制自動操作。建議維持本機隱藏；若要復原，請使用 Threads 當下提供的復原按鈕。</p>
+  <p><a target="_blank" rel="noreferrer" href="https://help.instagram.com/769983657850450">查看 Threads 補充使用條款</a></p>
+  <div class="line"><button id="thRefuse" class="primary" autofocus>維持本機隱藏</button><button id="thAccept">了解風險並啟用</button></div>
+</dialog>
+<dialog id="risk">
+  <h2>啟用 X 自動回饋？</h2>
+  <p>清流會自動在貼文選單選擇「不感興趣」。X 禁止以腳本自動操作網站，帳號可能遭永久停權。建議只使用本機隱藏。</p>
+  <p>回饋會影響目前帳號。若要復原，必須使用 X 當下提供的按鈕。</p>
+  <p><a target="_blank" rel="noreferrer" href="https://help.x.com/en/rules-and-policies/x-automation">查看 X 自動化規則</a></p>
+  <div class="line"><button id="refuse" class="primary" autofocus>維持本機隱藏</button><button id="accept">了解風險並啟用</button></div>
+</dialog>
+<script src="core.js"></script>
+<script src="popup.js"></script>
+</body>
+</html>

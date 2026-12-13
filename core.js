@@ -1,0 +1,215 @@
+'use strict';
+const Qing = (() => {
+  const defaults = {
+    enabled: true, home: true, play: true, builtIn: true, extra: '', except: '',
+    account: '', limit: 100, allow: [], mode: 'title',
+    feedbackMode: 'title', onlyHidden: true, feedbackHome: true, feedbackPlay: true,
+    feedbackExcept: '', feedbackKeywords: '', interval: 8, labelInterval: 2,
+    ytInspect: true, ytBatch: false, xBatch: false, fbAutoGroup: true, fbHideSurvey: true, fbAds: true,
+    igHideSurvey: true, igAds: true, thHideSurvey: true, thAds: true, blockedSources: []
+  };
+  function settings(value) {
+    const cfg = {...defaults,...value};
+    for (const [name,values] of Object.entries({
+      interval:[1,2,3,5,8,15,30,60,120], labelInterval:[2,5,10,20]
+    })) if (!values.includes(cfg[name])) cfg[name] = defaults[name];
+    cfg.limit = Number.isInteger(cfg.limit) ? Math.max(1,Math.min(500,cfg.limit)) : 1;
+    cfg.ytInspect = cfg.ytInspect !== false;
+    cfg.ytBatch = cfg.ytBatch === true;
+    cfg.xBatch = cfg.xBatch === true;
+    cfg.fbAutoGroup = cfg.fbAutoGroup !== false;
+    cfg.fbHideSurvey = cfg.fbHideSurvey !== false;
+    cfg.fbAds = cfg.fbAds !== false;
+    cfg.igHideSurvey = cfg.igHideSurvey !== false;
+    cfg.igAds = cfg.igAds !== false;
+    cfg.thHideSurvey = cfg.thHideSurvey !== false;
+    cfg.thAds = cfg.thAds !== false;
+    cfg.blockedSources = Array.isArray(cfg.blockedSources) ? cfg.blockedSources.filter(s => typeof s === 'string' && s) : [];
+    return cfg;
+  }
+  const keys = site => site === 'th' ? ['thConfig','thLedger'] : site === 'ig' ? ['igConfig','igLedger'] : site === 'fb' ? ['fbConfig','fbLedger'] : site === 'yt' ? ['ytConfig','ytLedger'] : site === 'x' ? ['xConfig','xLedger'] : ['config','ledger'];
+  function configFor(site,value) {
+    const preset = (site === 'fb' || site === 'ig' || site === 'th') ? {mode:'both',interval:8,limit:15,feedbackPlay:false} :
+      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {};
+    return settings({...preset,...value,site});
+  }
+  const day = () => new Date().toLocaleDateString('sv-SE');
+  const normalize = text => text.normalize('NFKC').toLowerCase()
+    .replace(/[\u200b-\u200f\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const split = str => str.split(/[\n,，、]+/).map(normalize).filter(Boolean);
+  // Latin boundaries keep words like "rain", "Minecraft" and "Thailand" out.
+  const builtIn = [
+    /(?<![a-z])(?:ai(?:gc|[- ]?(?:art|cover|tools?|agents?|song|video|music|generated|powered|driven|assisted|based|made|created))|genai|openai|chat[ -]?gpt|gpt(?:[- ]?\d+(?:\.\d+)?[a-z]?)?|claude(?:[ -]?(?:code|\d+))?|deep[ -]?seek|mid[ -]?journey|stable[ -]?diffusion|comfy[ -]?ui|dall[ -]?e|llms?|suno|qwen\d*|veo[ -]?\d+|seedance|dreamina|nano[ -]?banana|copilot|grok|chatbot|gemini|chatglm|notebooklm|openclaw|codex|muse(?:[ .-]?ai|talk|pose|v|work)|(?:meta|microsoft)[ -]?muse)(?![a-z])/i,
+    /人工智[能慧]|人[工造]知能|生成[式型]智[能慧]|大(?:型)?(?:語言|语言|多模[態态])?模型|[機机]器[學学][習习]|深度[學学][習习]|神[經经][網网][絡路络]|文生[圖图]|[圖图文]生(?:[視视][頻频]|影片)|[擴扩]散模型|智[能慧][體体]|提示[詞词]工程|通[義义]千[問问]|豆包[大模生绘繪]|即[夢梦]ai|可[靈灵]ai|[騰腾][訊讯]混元|文心一言|[矽硅]基流[動动]/,
+    /(?<![a-z0-9])(?:sora|kling|runway|wan|llama|kimi|cursor)[ -]?(?:\d+|ai|模型|生成|出[圖图]|教[學学程])/i,
+    /artificial intelligence|machine learning|deep learning|generative ai|large language model|智能生成|豆包(?:助手|聊天|[對对][話话])|即[夢梦](?:生成|生[圖图])|可[靈灵](?:生成|生[圖图])|(?:數位|数字|數字)人(?:主播|直播)|[語语]音克隆|[聲声]音[複复]刻/i
+  ];
+  // Guard bare "AI" / "A.I." against AI-like usernames, handles, and nicknames (e.g. wEeizAi, wEeiz_Ai, wEeiz.Ai, @ai_chan, a.i.kawa).
+  const HANDLE_MENTION = /(?<![a-z0-9_])@[a-z0-9][a-z0-9_.-]{0,63}/gi;
+  const BARE_AI = /(?<![a-z0-9_@.-])a(?:[.·]i\.?| ?i)(?![a-z0-9_])(?![.-][a-z0-9_])/i;
+  // Context-aware disambiguation for ambiguous AI brand names (e.g. Meta's "Muse" vs Muse木棉花 / Muse band / MuseScore).
+  const MUSE_WORD = /(?<![a-z])muse(?![a-z])/i;
+  const MUSE_GUARD = /木棉花|musescore|新番|動[畫画漫]|动[画漫]|番[劇剧]|[劇剧][場场]版|[樂乐][團团]|主唱|[專专][輯辑]|演唱[會会]|歌[詞词]|配[樂乐]|love\s*live|μ's/i;
+  const MUSE_CONTEXT = /(?<![a-z])(?:meta|zuckerberg|secure\s*vm|workflow|agent|prompt|token|llm)(?![a-z])|祖克柏|扎克伯格|虛擬[機机]|虚拟[机機]|[權权]限|知[識识][庫库]|工作流|代理|助理|提示[詞词]|生[圖图]|出[圖图]|[對对]口型|唇形|模型|生成/i;
+  function matcher(cfg) {
+    const extra = split(cfg.extra), exclude = split(cfg.except);
+    return (title, declared = false) => {
+      const s = normalize(title);
+      if (!s || exclude.some(x => s.includes(x))) return null;
+      if (cfg.mode !== 'title' && declared === true) return cfg.site === 'x' ? 'X AI 標註' : cfg.site === 'yt' ? 'YouTube AI 標註' : cfg.site === 'fb' ? 'Facebook AI 標註' : cfg.site === 'ig' ? 'Instagram AI 標註' : cfg.site === 'th' ? 'Threads AI 標註' : 'B 站標註：含 AI 生成內容';
+      if (cfg.mode === 'label') return '';
+      const custom = extra.find(x => s.includes(x));
+      if (custom) return custom;
+      if (['x','yt','fb','ig','th'].includes(cfg.site) && cfg.builtIn) {
+        const hash = s.match(/#(?:ai(?:art(?:work|ist)?s?|generated(?:art|image|video)?s?|images?|videos?|photos?|girls?|illustrations?|イラスト|グラビア|绘画|繪圖)|grokimagine|stablediffusion|midjourney)(?![a-z])/);
+        if (hash) return hash[0];
+        const astra = s.match(/(?<![a-z0-9])(?:astra[ -]?\d{1,2}\.\d{1,2}|\d{1,2}\.\d{1,2}[ -]?astra)(?![a-z0-9])/);
+        if (astra) return astra[0];
+      }
+      if (cfg.builtIn) {
+        const bareHit = s.replace(HANDLE_MENTION, ' ').match(BARE_AI);
+        if (bareHit) return bareHit[0];
+        for (const re of builtIn) {
+          const hit = s.match(re);
+          if (hit) return hit[0];
+        }
+        if (MUSE_WORD.test(s) && !MUSE_GUARD.test(s) && MUSE_CONTEXT.test(s)) return 'muse (ai語境)';
+      }
+      return '';
+    };
+  }
+
+  // The content script and the service worker both evaluate the same rules.
+  function policy(cfg) {
+    const titleMatch = matcher({...cfg,mode:'title'});
+    const custom = split(cfg.feedbackKeywords);
+    const except = split(cfg.feedbackExcept);
+    return (title,area,declared = false) => {
+      if (!cfg.enabled || !['home','play'].includes(area)) return null;
+      const keyword = ['x','fb','ig','th'].includes(cfg.site) && !title && declared ? '' : titleMatch(title);
+      if (keyword === null) return null;
+      const badge = declared === true ? (cfg.site === 'x' ? 'X AI 標註' : cfg.site==='yt' ? 'YouTube AI 標註' : cfg.site==='fb' ? 'Facebook AI 標註' : cfg.site==='ig' ? 'Instagram AI 標註' : cfg.site==='th' ? 'Threads AI 標註' : 'B 站 AI 標註') : '';
+      const text = normalize(title);
+      const reason = !cfg[area] ? '' : cfg.mode === 'both' ? keyword || badge :
+        cfg.mode === 'label' ? badge : keyword;
+      const scope = area === 'home' ? cfg.feedbackHome : cfg.feedbackPlay;
+      let feedback = '';
+      if (scope && (reason || !cfg.onlyHidden) && !except.some(s => text.includes(s))) {
+        switch (cfg.feedbackMode) {
+          case 'title': feedback = keyword; break;
+          case 'titleMode': feedback = cfg.mode === 'title' ? keyword : ''; break;
+          case 'label': feedback = badge; break;
+          case 'both': feedback = keyword || badge; break;
+          case 'and': feedback = keyword && badge ? keyword + ' ＋ ' + badge : ''; break;
+          case 'same': feedback = reason; break;
+          case 'custom': feedback = custom.find(s => text.includes(s)) || ''; break;
+        }
+      }
+      return {reason,feedback};
+    };
+  }
+  // Base58 BV1 → aid.
+  const alphabet = 'FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf';
+  function aid(id) {
+    if (/^av[1-9]\d{0,15}$/.test(id)) return BigInt(id.slice(2)) < 2n**51n ? id.slice(2) : '';
+    if (!/^BV1[a-zA-Z0-9]{9}$/.test(id)) return '';
+    let n = 0n;
+    for (const i of [9,7,5,6,4,8,3,10,11]) {
+      const digit = alphabet.indexOf(id[i]);
+      if (digit < 0) return '';
+      n = n * 58n + BigInt(digit);
+    }
+    if (n < 2n**51n || n >= 2n**52n) return '';
+    const result = (n & 2251799813685247n) ^ 23442827791579n;
+    return result ? String(result) : '';
+  }
+  function path(s) { return s.replace(/^\/(?:zh-(?:Hans|Hant|TW|CN|HK)|en(?:-US)?|ja|ko)(?=\/|$)/i, '') || '/'; }
+  function video(link) {
+    if (!link || link.origin !== 'https://www.bilibili.com') return '';
+    return aid(path(link.pathname).match(/^\/video\/(BV1\w{9}|av\d+)\/?$/)?.[1] || '');
+  }
+  function isDeclaration(text) {
+    if (typeof text !== 'string') return false;
+    const value = normalize(text).replace(/\s+/g,'');
+    return /^(?:(?:本|该|該)?(?:作品|视频|影片|視頻))?(?:含有?|包含)(?:ai|人工智能|人工智慧)生成(?:合成)?[内內]容[。.]?$/.test(value);
+  }
+  // Never execute page scripts or search the whole HTML for the disclosure.
+  function readDeclaration(html, id) {
+    const part = /<script\b[^>]*>\s*window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?)\s*(?:;\s*\(function\s*\(|;?\s*<\/script>)/i.exec(html);
+    if (!part) return null;
+    try {
+      const data = JSON.parse(part[1]).videoData;
+      if (!data || String(data.aid) !== id || (data.bvid && aid(data.bvid) !== id)) return null;
+      const msg = data.argue_info?.argue_msg;
+      return typeof msg === 'string' ? isDeclaration(msg) : null;
+    } catch { return null; }
+  }
+  function extractJsonObject(str, start) {
+    let depth = 0, inStr = false, esc = false;
+    for (let i = start; i < str.length; i++) {
+      const ch = str[i];
+      if (inStr) {
+        if (esc) esc = false;
+        else if (ch === '\\') esc = true;
+        else if (ch === '"') inStr = false;
+      } else if (ch === '"') {
+        inStr = true;
+      } else if (ch === '{') {
+        depth++;
+      } else if (ch === '}') {
+        depth--;
+        if (depth === 0) return str.slice(start, i + 1);
+      }
+    }
+    return '';
+  }
+  const YT_DISCLOSURE_RE = /(?:altered or synthetic|synthetic content|made with ai|created with ai|ai[- ]generated|(?:經|经过|經過)?(?:變造|变造|變更|变更|改造|修改|改変)或合成|合成(?:或|與)(?:變造|变造)|(?:人工智慧|人工智能|ai)\s*(?:生成|製作|制作|創作|创作)|변형 또는 합성)/i;
+  function collectStrings(node, out, depth = 0) {
+    if (!node || depth > 10) return;
+    if (typeof node === 'string') { out.push(node); return; }
+    if (Array.isArray(node)) { for (const x of node) collectStrings(x, out, depth + 1); return; }
+    if (typeof node === 'object') { for (const k in node) collectStrings(node[k], out, depth + 1); }
+  }
+  function hasYtDisclosure(root) {
+    const stack = [root];
+    let steps = 0;
+    while (stack.length && steps < 50000) {
+      steps++;
+      const cur = stack.pop();
+      if (!cur || typeof cur !== 'object') continue;
+      if (Array.isArray(cur)) {
+        for (let i = cur.length - 1; i >= 0; i--) stack.push(cur[i]);
+        continue;
+      }
+      for (const k in cur) {
+        const v = cur[k];
+        if (!v || typeof v !== 'object') continue;
+        if (/howThisWasMade|alteredContent/i.test(k)) {
+          const texts = [];
+          collectStrings(v, texts);
+          if (texts.some(t => YT_DISCLOSURE_RE.test(normalize(t)))) return true;
+        }
+        if (k === 'thumbnails' || k === 'trackingParams' || k === 'loggingDirectives') continue;
+        stack.push(v);
+      }
+    }
+    return false;
+  }
+  // Parse YouTube's public watch HTML without executing scripts or sending login cookies.
+  function readYtDeclaration(html, id) {
+    if (typeof html !== 'string' || !/^[\w-]{11}$/.test(id)) return null;
+    const marker = /(?:var\s+ytInitialData|window\[["']ytInitialData["']\])\s*=\s*\{/.exec(html);
+    if (!marker) return null;
+    const raw = extractJsonObject(html, marker.index + marker[0].length - 1);
+    if (!raw) return null;
+    try {
+      const data = JSON.parse(raw);
+      const vid = data?.currentVideoEndpoint?.watchEndpoint?.videoId;
+      if (vid && vid !== id) return null;
+      if (!vid && !html.includes('"videoId":"' + id + '"')) return null;
+      return hasYtDisclosure(data);
+    } catch { return null; }
+  }
+  return { settings, keys, configFor, day, matcher, policy, aid, path, video, readDeclaration, readYtDeclaration, isDeclaration };
+})();
+

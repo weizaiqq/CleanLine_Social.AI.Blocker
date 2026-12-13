@@ -1,0 +1,168 @@
+{
+  "manifest_version": 3,
+  "name": "清流 ｜ Bilibili、X、YouTube、Facebook、Instagram 與 Threads 推薦過濾",
+  "description": "分開設定 Bilibili、X、YouTube、Facebook、Instagram 與 Threads 的 AI 推薦過濾、標註辨識、例外詞與不感興趣回饋。",
+  "version": "1.0",
+  "minimum_chrome_version": "120",
+  "permissions": [
+    "storage"
+  ],
+  "icons": {
+    "16": "16.png",
+    "32": "32.png",
+    "48": "48.png",
+    "128": "128.png"
+  },
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "清流 · 推薦過濾",
+    "default_icon": {
+      "16": "16.png",
+      "32": "32.png",
+      "48": "48.png",
+      "128": "128.png"
+    }
+  },
+  "background": {
+    "service_worker": "worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.bilibili.com/*"
+      ],
+      "js": [
+        "core.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://www.x.com/*"
+      ],
+      "js": [
+        "x_page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://x.com/*",
+        "https://www.x.com/*"
+      ],
+      "js": [
+        "core.js",
+        "x.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "yt_page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "js": [
+        "core.js",
+        "youtube.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "fb_page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.facebook.com/*"
+      ],
+      "js": [
+        "core.js",
+        "fb.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "ig_page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.instagram.com/*"
+      ],
+      "js": [
+        "core.js",
+        "ig.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    },
+    {
+      "matches": [
+        "https://www.threads.com/*",
+        "https://www.threads.net/*"
+      ],
+      "js": [
+        "th_page.js"
+      ],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://www.threads.com/*",
+        "https://www.threads.net/*"
+      ],
+      "js": [
+        "core.js",
+        "th.js",
+        "filter.js"
+      ],
+      "css": [
+        "filter.css"
+      ],
+      "run_at": "document_start"
+    }
+  ]
+}

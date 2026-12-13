@@ -1,0 +1,362 @@
+'use strict';
+const $ = id => document.getElementById(id);
+const local = chrome.storage.local;
+const toggles = ['enabled','home','play','feedbackHome','feedbackPlay','onlyHidden','ytInspect','fbAutoGroup','fbHideSurvey','fbAds','igHideSurvey','igAds','thHideSurvey','thAds'];
+const numbers = ['limit','interval','labelInterval'];
+const modes = ['mode','feedbackMode'];
+const terms = ['extra','except','feedbackKeywords','feedbackExcept'];
+let tab, cfg, ledger, status, view = 'panel', refreshTimer, toastTimer;
+let site, revision=0, pendingAccount='';
+const drafts = {};
+const xWords = s=>s.replaceAll('B 站','X').replaceAll('播放頁推薦','貼文下方推薦')
+  .replaceAll('首頁推薦','為你推薦').replaceAll('標題','貼文文字').replaceAll('影片','貼文')
+  .replaceAll('UP 主','作者').replaceAll('內容不感興趣','不感興趣')
+  .replace('只送出貼文文字命中的貼文。單靠 AI 標註命中時不送出。','只回饋文字命中的貼文。只有 AI 標註時不送出。');
+const fbWords = s=>s.replaceAll('B 站','Facebook').replaceAll('播放頁推薦','已追蹤與社團貼文')
+  .replaceAll('首頁推薦','推薦貼文（未追蹤）').replaceAll('標題','貼文文字').replaceAll('影片','貼文')
+  .replaceAll('UP 主','作者').replaceAll('內容不感興趣','沒興趣／隱藏貼文')
+  .replace('只送出貼文文字命中的貼文。單靠 AI 標註命中時不送出。','只回饋文字命中的貼文。只有 AI 標註時不送出。');
+const igWords = s=>s.replaceAll('B 站','Instagram').replaceAll('播放頁推薦','已追蹤貼文')
+  .replaceAll('首頁推薦','推薦貼文／探索').replaceAll('標題','貼文文字').replaceAll('影片','貼文')
+  .replaceAll('UP 主','帳號').replaceAll('內容不感興趣','沒興趣')
+  .replace('只送出貼文文字命中的貼文。單靠 AI 標註命中時不送出。','只回饋文字命中的貼文。只有 AI 標註時不送出。');
+const thWords = s=>s.replaceAll('B 站','Threads').replaceAll('播放頁推薦','追蹤中')
+  .replaceAll('首頁推薦','為你推薦').replaceAll('標題','貼文文字').replaceAll('影片','貼文')
+  .replaceAll('UP 主','帳號').replaceAll('內容不感興趣','不感興趣')
+  .replace('只送出貼文文字命中的貼文。單靠 AI 標註命中時不送出。','只回饋文字命中的貼文。只有 AI 標註時不送出。');
+const wording = s=>site==='x' ? xWords(s) : site==='fb' ? fbWords(s) : site==='ig' ? igWords(s) : site==='th' ? thWords(s) : site==='yt' ? s.replaceAll('B 站','YouTube').replaceAll('內容不感興趣','不感興趣').replaceAll('UP 主','頻道') : s;
+const labels=[];
+for (const root of [$('panel'),$('advanced')]) {
+  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+  while(walker.nextNode()) {
+    const node=walker.currentNode;
+    if (xWords(node.data)!==node.data) labels.push([node,node.data]);
+  }
+}
+function setSite(value) {
+  site=value;
+  document.documentElement.dataset.site=site;
+  for (const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed',String(btn.dataset.site===site));
+  for (const [node,original] of labels) node.data=wording(original);
+  $('labelFrequency').hidden=site==='x' || site==='fb' || site==='ig' || site==='th';
+  $('ytHint').hidden=site!=='yt';
+  $('ytInspectRow').hidden=site!=='yt';
+  $('batchRow').hidden=site==='bili' || site==='fb' || site==='ig' || site==='th';
+  $('fbSurveyRow').hidden=site!=='fb';
+  $('igRow').hidden=site!=='ig';
+  $('thRow').hidden=site!=='th';
+  $('resetSources').hidden=site!=='fb' && site!=='ig' && site!=='th';
+  $('previewHint').textContent='顯示前 100 筆。「保留」會解除隱藏並停止後續回饋。'+(site!=='bili'?'如需復原已送出的回饋，請使用 '+(site==='yt'?'YouTube':site==='fb'?'Facebook':site==='ig'?'Instagram':site==='th'?'Threads':'X')+' 當下顯示的復原按鈕。':'已送出項目可到記錄中撤銷。');
+  $('notice').hidden=true;
+}
+function readTerms() {
+  return {builtIn:$('builtIn').checked,...Object.fromEntries(terms.map(name=>[name,$(name).value]))};
+}
+const ask = message => chrome.tabs.sendMessage(tab.id,message,{frameId:0}).catch(() => null);
+function notice(text) {
+  clearTimeout(toastTimer);
+  $('notice').textContent = text;
+  $('notice').hidden = false;
+  toastTimer = setTimeout(() => $('notice').hidden = true,4500);
+}
+function render() {
+  const x=site==='x', yt=site==='yt', fb=site==='fb', ig=site==='ig', th=site==='th';
+  const today = ledger.day === Qing.day() ? ledger : {};
+  const spent = today.count || 0;
+  const account = status?.account;
+  const running = cfg.account && cfg.account === account;
+  for (const name of toggles) $(name).checked = cfg[name];
+  $('silentBatch').checked = yt ? Boolean(cfg.ytBatch) : x ? Boolean(cfg.xBatch) : false;
+  $('master').textContent = cfg.enabled ? '過濾中' : '已暫停';
+  $('auto').checked = Boolean(cfg.account);
+  for (const name of [...numbers,...modes]) {
+    if (name !== 'limit' || document.activeElement !== $('limit')) $(name).value = String(cfg[name]);
+  }
+  const restricted = cfg.onlyHidden || cfg.feedbackMode === 'same';
+  const available = (cfg.feedbackHome && (!restricted || cfg.home)) || (cfg.feedbackPlay && (!restricted || cfg.play));
+  const explanation = {
+    title:'只送出標題命中的影片。單靠 AI 標註命中時不送出。',
+    titleMode:cfg.mode === 'title' ? '切換到其他隱藏條件時，自動回饋會暫停。' : '目前停送。隱藏條件改為「只看標題」後才會送出。',
+    label:'只有確認 B 站 AI 標註的影片才會送出。',
+    both:'標題或 B 站 AI 標註符合其中一項即可。',
+    and:'標題命中且確認 B 站 AI 標註後才會送出。',
+    same:'回饋條件會隨本機隱藏條件變更。',
+    custom:cfg.feedbackKeywords.trim() ? '只送出命中自訂回饋關鍵字的影片。' : '目前停送。請至進階設定填寫自訂回饋關鍵字。'
+  };
+  $('explain').textContent = !available ? '目前無可回饋的頁面，請檢查進階設定的回饋範圍。' :
+    wording(explanation[cfg.feedbackMode] + (restricted ? '' : ' 未隱藏的影片也可能送出。'));
+  $('scopeNote').textContent = cfg.onlyHidden ? '須同時符合隱藏條件與回饋條件。' :
+    cfg.feedbackMode === 'same' ? '「跟隨本機隱藏」仍只會回饋已隱藏的影片。' :
+    '回饋將獨立運作，畫面上仍顯示的影片也可能送出。全域例外與保留名單仍有效。';
+  $('scopeNote').classList.toggle('warn', !restricted);
+  $('scopeNote').textContent=wording($('scopeNote').textContent);
+  const info = status?.labels;
+  const reads = cfg.mode !== 'title' || (running && ['label','and','both'].includes(cfg.feedbackMode));
+  $('labelStatus').textContent = x ? '只讀取貼文文字及頁面顯示的 AI 標註，略過一般回覆。' :
+    !reads ? '選用 AI 標註時，會另讀取推薦影片的公開資料。' :
+    info?.blocked ? '暫停查詢 5 分鐘，查不到標註的影片不會因此被隱藏。' :
+    '回到頁面後，逐一查詢畫面附近的影片。' +
+    (info ? '已查 ' + info.checked + ' 部，無法確認 ' + info.unknown + ' 部。' : '');
+  $('count').textContent = status?.page ? status.count : '—';
+  const diag = status?.diagnostics;
+  if(yt) {
+    const inspectText = !cfg.ytInspect || cfg.mode === 'title' ? '' :
+      info?.blocked ? ' · 標註查驗暫停 5 分鐘' :
+      info?.total ? ' · 已查 ' + info.checked + '/' + info.total + (info.unknown ? '（不明 ' + info.unknown + '）' : '') : '';
+    $('labelStatus').textContent=!cfg.enabled?'本機過濾已暫停。': !status?.page?'請開啟 YouTube 首頁或播放頁。':
+      !cfg[status.page]?'此頁面未啟用本機隱藏。':
+      '掃描 '+(diag?.cards||0)+' 張 · 讀取 '+(diag?.read||0)+' 部 · Shorts '+(diag?.shorts||0)+' 部 · AI 標註 '+(diag?.marks||0)+' 部'+inspectText;
+  }
+  if(fb) {
+    $('labelStatus').textContent=!cfg.enabled?'本機過濾已暫停。': !status?.page?'請開啟 Facebook 動態消息首頁。':
+      !(cfg.home || cfg.play)?'此頁面未啟用本機隱藏。':
+      '掃描 '+(diag?.cards||0)+' 則 · 讀取 '+(diag?.read||0)+' 則 · 推薦 '+(diag?.recommended||0)+' 則 · AI 標註 '+(diag?.marks||0)+' 則'+(diag?.preloaded?' · 預抓 '+diag.preloaded+' 則':'');
+  }
+  if(ig) {
+    $('labelStatus').textContent=!cfg.enabled?'本機過濾已暫停。': !status?.page?'請開啟 Instagram 首頁或探索頁。':
+      !(cfg.home || cfg.play)?'此頁面未啟用本機隱藏。':
+      '掃描 '+(diag?.cards||0)+' 則 · 讀取 '+(diag?.read||0)+' 則 · 推薦 '+(diag?.recommended||0)+' 則 · AI 標註 '+(diag?.marks||0)+' 則'+(diag?.preloaded?' · 預抓 '+diag.preloaded+' 則':'');
+  }
+  if(th) {
+    $('labelStatus').textContent=!cfg.enabled?'本機過濾已暫停。': !status?.page?'請開啟 Threads「為你推薦」或「追蹤中」分頁。':
+      !cfg[status.page]?'此頁面未啟用本機隱藏。':
+      '掃描 '+(diag?.cards||0)+' 則 · 讀取 '+(diag?.read||0)+' 則 · AI 標註 '+(diag?.marks||0)+' 則'+(diag?.preloaded?' · 預抓 '+diag.preloaded+' 則':'');
+  }
+  if(x && diag) {
+    if(diag.feed==='other') $('labelStatus').textContent='目前不是「為你推薦」，已略過此時間軸。';
+    else if(['unknown','missing'].includes(diag.feed)) $('labelStatus').textContent='無法辨識「為你推薦」 · 分頁 '+diag.tabs+' · '+(diag.weights?.join('/')||'沒有符合的標籤');
+    else if(cfg.enabled && status.page && cfg[status.page]) $('labelStatus').textContent=
+      '本頁掃描 '+diag.cards+' 則 · 文字 '+diag.read+' 則 · AI 標註 '+diag.marks+' 則' +
+      (diag.apiHits ? ' · API '+diag.apiHits+' / 預抓 '+diag.preloaded+' / Token '+(diag.tokens||0) : '');
+  }
+  $('waiting').textContent = status?.page && running && cfg.enabled ? status.waiting : '—';
+  $('success').textContent = today.success || 0;
+  $('resetAllow').textContent = '清空保留名單 (' + cfg.allow.length + ')';
+  $('resetAllow').disabled = !cfg.allow.length;
+  const blockedCount = (cfg.blockedSources || []).length;
+  $('resetSources').textContent = (ig || th ? '清空屏蔽帳號 (' : '清空屏蔽社團 (') + blockedCount + ')';
+  $('resetSources').disabled = !blockedCount;
+  $('footer').textContent = !status ? wording('可先設定，請在 B 站分頁查看命中與啟用回饋') :
+    !status.page ? (x?'請前往 X「為你推薦」或貼文詳情頁':fb?'請前往 Facebook 動態消息首頁':ig?'請前往 Instagram 首頁或探索頁':th?'請前往 Threads「為你推薦」或「追蹤中」':wording('請前往 B 站首頁或一般影片播放頁')) :
+    (fb ? '動態消息' : ig ? 'Instagram' : wording(status.page === 'home' ? '首頁推薦' : '播放頁推薦')) + '  ·  ' + (account ? (yt?'已辨識頻道':'已登入') : yt?'未辨識頻道':'未登入') + '  ·  間隔 ' + cfg.interval + ' 秒  ·  今日 ' + spent + ' / ' + cfg.limit;
+  $('flush').hidden = true;
+  $('resume').hidden = !(ledger.pause && running);
+  $('state').classList.toggle('warn', Boolean(cfg.account && (ledger.pause || !running)));
+  $('state').textContent = !cfg.account ? (yt?'僅本機隱藏。自動回饋會影響推薦，並受 YouTube 條款限制。':x?'預設僅本機隱藏。自動操作 X 網頁有停權風險。':fb?'預設僅本機隱藏。開啟後預設只對未追蹤的推薦貼文送出「沒興趣」。':ig?'預設僅本機隱藏。開啟後預設只對未追蹤的推薦貼文送出「沒興趣」。':th?'預設僅本機隱藏。開啟後預設只對「為你推薦」串文送出「不感興趣」。':'目前只在本機隱藏。開啟後會影響登入帳號的推薦，不會封鎖 UP 主。') :
+    !cfg.enabled ? '已暫停過濾和自動回饋。' :
+    !status ? wording('已啟用。請在 B 站分頁查看目前狀態。') :
+    !running ? wording('已暫停，請回到啟用時的 B 站帳號，或關閉後用新帳號開啟。') :
+    ledger.pause ? '回饋暫停 · ' + ledger.pause + '。確認問題排除後再恢復。' :
+    spent >= cfg.limit ? '今日額度已用完，明天自動恢復。本機仍可隱藏。' :
+    yt ? (cfg.ytBatch ? '靜默批次模式：快速連滑時背景一次送出最多 10 筆，缺 token 時自動改點選單。' : '停捲後自動連發操作影片選單，沒有明確確認時會暫停。') :
+    x ? (cfg.xBatch ? '靜默批次模式：滑過後背景靜默送出（含已捲過的貼文），缺 token 時自動改點選單。X 禁止網頁自動化，仍有停權風險。' : '停捲後自動操作貼文選單。X 禁止網頁自動化，有停權風險。') :
+    fb ? '停捲後自動操作貼文選單「沒興趣／隱藏貼文」，預設略過已追蹤與社團貼文。' :
+    ig ? '停捲後自動操作貼文選單「沒興趣」，預設略過已追蹤帳號貼文與一般廣告。' :
+    th ? '停捲後自動操作串文選單「不感興趣」，預設略過「追蹤中」與一般廣告。' :
+    '回到前景分頁後逐筆送出。今日已用 ' + spent + ' / ' + cfg.limit + ' 筆，播放頁回饋依 B 站回應為準。';
+  if(yt && status?.page && !account) $('state').textContent='目前僅本機隱藏。若要啟用回饋，請先登入並開啟右上角的 YouTube 帳戶選單，讓清流辨識頻道。';
+  if(yt && diag?.changed) $('state').textContent='頻道資訊已變更，自動回饋已暫停。請重新整理 YouTube，再開啟帳戶選單確認頻道。';
+  if (view === 'panel' || view === 'advanced') return;
+  const history = view === 'history';
+  const container = $(history ? 'logs' : 'matches');
+  container.replaceChildren();
+  $('usage').textContent = '今日已用 ' + spent + ' / ' + cfg.limit + ' 筆。' + (yt?'依 YouTube 確認訊息判斷。復原請使用網站當下提供的按鈕。':x?'成功依 X 顯示的確認訊息判斷。復原僅限 X 當下提供的按鈕。':fb?'依 Facebook 確認訊息判斷。復原請使用 Facebook 當下提供的按鈕。':ig?'依 Instagram 確認訊息判斷。復原請使用 Instagram 當下提供的按鈕。':th?'依 Threads 確認訊息判斷。復原請使用 Threads 當下提供的按鈕。':'顯示目前帳號最近的記錄。撤銷成功會同時保留該影片。');
+  const rows = history ? (ledger.list || []).filter(row => row.key.startsWith(account+'/')) : status?.items || [];
+  if (!rows.length) {
+    const p = document.createElement('p');
+    p.className = 'empty';
+    p.textContent = history ? account ? '還沒有回饋記錄' : wording('請在已登入的 B 站分頁開啟') : '本頁沒有命中的推薦';
+    container.append(p);
+  }
+  for (const row of rows) {
+    const entry = document.createElement('div'), block = document.createElement('div');
+    const name = document.createElement('div'), meta = document.createElement('div');
+    entry.className = 'entry'; name.className = 'name'; meta.className = 'meta';
+    name.textContent = name.title = row.displayTitle || row.title || '媒體貼文（無文字）';
+    if (history) {
+      const state = {done:'回饋成功',undone:'已撤銷',unknown:'失敗或結果不明',pending:Date.now()-row.time>20000?'結果不明':'送出中'};
+      meta.textContent = [row.page === 'home' ? (fb||ig?'推薦貼文':th?'為你推薦':'首頁') : x?'貼文頁':fb||ig?'已追蹤貼文':th?'追蹤中':'播放頁',new Date(row.time).toLocaleDateString('zh-TW'),state[row.state],row.feedback || row.reason].filter(Boolean).join(' · ');
+    } else {
+      const seen = ledger.seen?.[account+'/'+row.id] > Date.now()-30*86400000;
+      const action = seen ? '已處理' : row.canSend===false ? '無可用選項' : !row.feedback || (!yt && !fb && !ig && !th && !row.mid) || !running ? '不送出' :
+        ledger.pause || spent >= cfg.limit ? '回饋暫停' : '待回饋「' + row.feedback + '」';
+      meta.textContent = (row.reason ? '隱藏「' + row.reason + '」' : '保持顯示') + ' · ' + action;
+    }
+    block.append(name,meta);
+    entry.append(block);
+    if (!history || (site==='bili' && row.state === 'done')) {
+      const btnWrap = document.createElement('div');
+      btnWrap.className = 'entry-actions';
+      if (!history && (fb || ig || th) && row.sourceKey && !row.autoGroupBlocked && !(cfg.blockedSources || []).includes(row.sourceKey)) {
+        const blockBtn = document.createElement('button');
+        blockBtn.textContent = (ig || th) ? '屏蔽帳號' : row.isGroup ? '屏蔽社團' : '屏蔽來源';
+        blockBtn.onclick = async () => {
+          blockBtn.disabled = true;
+          await update({blockedSources:[...new Set([...(cfg.blockedSources || []), row.sourceKey])]});
+          notice(((ig || th) ? '已屏蔽帳號：@' : row.isGroup ? '已屏蔽整個社團：' : '已屏蔽來源：') + (row.author || row.sourceKey));
+        };
+        btnWrap.append(blockBtn);
+      }
+      const btn = document.createElement('button');
+      btn.textContent = history ? '撤銷' : '保留';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        if (history) {
+          const res = await ask({type:'cancel',id:row.id});
+          if (site!=='bili') return;
+          if (!res?.ok) {
+            notice(res?.error || '請稍後再試');
+            btn.disabled = false; return;
+          }
+        }
+        await update({allow:[...new Set([...cfg.allow,row.id])]});
+        notice(history ? '已撤銷回饋並保留影片' : '已加入保留名單');
+      };
+      btnWrap.append(btn);
+      entry.append(btnWrap);
+    }
+    container.append(entry);
+  }
+}
+async function refresh(loadFields=false) {
+  const version=++revision;
+  const [key,log]=Qing.keys(site);
+  const [data, page] = await Promise.all([local.get([key,log]), ask({type:'status'})]);
+  if(version!==revision) return;
+  cfg = Qing.configFor(site,data[key]); ledger = data[log] || {}; status = page?.site===site?page:null;
+  if (loadFields) {
+    const form=drafts[site] || cfg;
+    $('builtIn').checked = form.builtIn;
+    for(const name of terms) $(name).value=form[name];
+  }
+  render();
+}
+async function update(patch) {
+  const target=site;
+  ++revision;
+  cfg = {...cfg, ...patch};
+  await local.set({[Qing.keys(site)[0]]:cfg});
+  if(site===target) await refresh();
+}
+async function init() {
+  [tab] = await chrome.tabs.query({active:true,currentWindow:true});
+  const current=await ask({type:'status'});
+  setSite(['x','yt','fb','ig','th'].includes(current?.site)?current.site:'bili');
+  await refresh(true);
+  for (const btn of document.querySelectorAll('nav button')) btn.onclick=async()=>{
+    if (btn.dataset.site===site) return;
+    drafts[site]=readTerms();
+    clearTimeout(refreshTimer);
+    $('rules').open=false;
+    setSite(btn.dataset.site);
+    await refresh(true);
+  };
+  for (const name of toggles) $(name).onchange = () => update({[name]:$(name).checked});
+  $('silentBatch').onchange = () => update(site==='yt' ? {ytBatch:$('silentBatch').checked} : site==='x' ? {xBatch:$('silentBatch').checked} : {});
+  for (const name of numbers) $(name).onchange = () => update({[name]:Number($(name).value)});
+  $('limit').onchange = () => {
+    if (!$('limit').checkValidity()) {
+      $('limit').value = cfg.limit;
+      return notice('每日上限請填 1 到 500 的整數，已保留原設定。');
+    }
+    update({limit:$('limit').valueAsNumber});
+  };
+  $('limit').onkeydown = event => { if (event.key === 'Enter') $('limit').blur(); };
+  for (const name of modes) $(name).onchange = () => update({[name]:$(name).value});
+  $('rules').ontoggle = () => {
+    if ($('rules').open) $('rules').scrollIntoView({block:'start'});
+  };
+  $('auto').onchange = async () => {
+    if (!$('auto').checked) return update({account:'',xConsent:false,ytConsent:false,fbConsent:false,igConsent:false,thConsent:false});
+    const target=site;
+    const current = await ask({type:'status'});
+    if (site!==target) return;
+    if (!current?.account || !current.page || current.site!==site) {
+      $('auto').checked = false;
+      return notice(site==='yt'?'請在 YouTube 首頁或播放頁登入，點開帳戶選單以辨識頻道。':site==='x'?'請先登入 X，並在「為你推薦」或貼文頁開啟。':site==='fb'?'請先登入 Facebook，並在動態消息首頁開啟。':site==='ig'?'請先登入 Instagram，並在首頁開啟。':site==='th'?'請先登入 Threads，並在「為你推薦」或「追蹤中」分頁開啟。':'請先登入 B 站，並在首頁或影片播放頁開啟。');
+    }
+    if(site!=='bili') {
+      $('auto').checked=false;
+      pendingAccount=current.account;
+      return $(site==='yt'?'ytRisk':site==='fb'?'fbRisk':site==='ig'?'igRisk':site==='th'?'thRisk':'risk').showModal();
+    }
+    await update({account:current.account});
+  };
+  $('ytRefuse').onclick=()=>$('ytRisk').close();
+  $('ytAccept').onclick=async()=>{
+    const current=await ask({type:'status'});
+    $('ytRisk').close();
+    if(site!=='yt' || current?.site!=='yt' || !current.page || !pendingAccount || current.account!==pendingAccount)
+      return notice('頁面或頻道已變更，請重新啟用。');
+    await update({account:pendingAccount,ytConsent:true});
+  };
+  $('fbRefuse').onclick=()=>$('fbRisk').close();
+  $('fbAccept').onclick=async()=>{
+    const current=await ask({type:'status'});
+    $('fbRisk').close();
+    if(site!=='fb' || current?.site!=='fb' || !current.page || !pendingAccount || current.account!==pendingAccount)
+      return notice('頁面或帳號已變更，請重新啟用。');
+    await update({account:pendingAccount,fbConsent:true});
+  };
+  $('igRefuse').onclick=()=>$('igRisk').close();
+  $('igAccept').onclick=async()=>{
+    const current=await ask({type:'status'});
+    $('igRisk').close();
+    if(site!=='ig' || current?.site!=='ig' || !current.page || !pendingAccount || current.account!==pendingAccount)
+      return notice('頁面或帳號已變更，請重新啟用。');
+    await update({account:pendingAccount,igConsent:true});
+  };
+  $('thRefuse').onclick=()=>$('thRisk').close();
+  $('thAccept').onclick=async()=>{
+    const current=await ask({type:'status'});
+    $('thRisk').close();
+    if(site!=='th' || current?.site!=='th' || !current.page || !pendingAccount || current.account!==pendingAccount)
+      return notice('頁面或帳號已變更，請重新啟用。');
+    await update({account:pendingAccount,thConsent:true});
+  };
+  $('refuse').onclick=()=>$('risk').close();
+  $('accept').onclick=async()=>{
+    const current=await ask({type:'status'});
+    $('risk').close();
+    if(site!=='x' || current?.site!=='x' || !current.page || current.account!==pendingAccount)
+      return notice('頁面或帳號已變更，請重新啟用。');
+    await update({account:pendingAccount,xConsent:true});
+  };
+  $('flush').onclick = async () => {
+    const res = await ask({type:'flush'});
+    if (!res?.ok) return notice('目前沒有可立即送出的項目。');
+    if (res.batch) {
+      notice('已送出靜默批次回饋（待處理 ' + res.count + ' 筆）');
+      setTimeout(refresh, 900);
+    } else {
+      window.close();
+    }
+  };
+  $('resume').onclick = async () => {
+    if (!await chrome.runtime.sendMessage({type:'resume',site})) notice('恢復失敗');
+    await refresh();
+  };
+  $('save').onclick = async () => {
+    await update(readTerms());
+    $('rules').open = false;
+    notice('規則已儲存');
+  };
+  $('resetAllow').onclick = () => update({allow:[]});
+  $('resetSources').onclick = () => update({blockedSources:[]});
+  for (const btn of document.querySelectorAll('[data-view]')) {
+    btn.onclick = () => {
+      view = btn.dataset.view;
+      for (const b of document.querySelectorAll('[data-view]')) {
+        b.classList.toggle('selected',b === btn);
+        $(b.dataset.view).hidden = b !== btn;
+      }
+      refresh();
+    };
+  }
+  chrome.storage.onChanged.addListener(changes => {
+    if(!Qing.keys(site).some(key=>changes[key])) return;
+    clearTimeout(refreshTimer);
+    refreshTimer = setTimeout(refresh,180);
+  });
+}
+init();

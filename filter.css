@@ -1,0 +1,46 @@
+[data-qingliu-hidden] { display: none !important; }
+/* Temporarily restore a layout box off-flow while opening YouTube's native menu on a hidden card. */
+[data-qingliu-hidden][data-qingliu-acting] {
+  display: block !important;
+  visibility: hidden !important;
+  position: fixed !important;
+  top: 64px !important;
+  left: 16px !important;
+  width: 320px !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  pointer-events: none !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
+/* Silently shield popup menus, Facebook Comet floating popover/spinner layers, and 2-step dialogs while Qingliu acts. */
+html[data-qingliu-quiet-menu] :is(
+  [role="menu"],
+  [data-testid="Dropdown"],
+  ytd-menu-popup-renderer,
+  yt-sheet-view-model,
+  yt-list-view-model[role="listbox"],
+  tp-yt-iron-dropdown:has(yt-sheet-view-model,ytd-menu-popup-renderer)
+),
+html[data-qingliu-quiet-menu] div:not([role="main"] *):not(main *):not([role="region"]):not([role="region"] *):not([role="banner"] *):not([role="navigation"] *):not([role="complementary"] *):not(:has([role="main"],main,[role="region"],ytd-app,[role="banner"],[role="navigation"],[role="complementary"])):is(
+  :has([role="menu"],[role="progressbar"],[role="status"],[aria-busy="true"],[aria-valuetext],[data-testid="Dropdown"],svg circle),
+  [data-visualcompletion="ignore-dynamic"],
+  [style*="translate("]
+),
+html[data-qingliu-fb-quiet] [role="dialog"],
+html[data-qingliu-fb-quiet] div:not([role="main"] *):not(main *):not([role="region"]):not([role="region"] *):not(:has([role="main"],main,[role="region"],[role="banner"],[role="navigation"],[role="complementary"])):has([role="dialog"]) {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+/* Preserve a measurable row for X's virtualized timeline. */
+:is(article,[role="article"],[data-testid="tweet"])[data-qingliu-hidden] {
+  display: block !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  height: 1px !important;
+  min-height: 0 !important;
+  overflow: hidden !important;
+  padding: 0 !important;
+  margin: 0 !important;
+}
