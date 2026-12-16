@@ -1,0 +1,159 @@
+name: Auto Release Extension
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to build & publish (e.g. v1.0.1; leave empty to use manifest.json version)'
+        required: false
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Resolve version and validate manifest & JS syntax
+        id: meta
+        run: |
+          set -euo pipefail
+          MANIFEST_VER=$(node -e "const m=JSON.parse(require('fs').readFileSync('manifest.json','utf8')); if(!m.version) process.exit(1); console.log(m.version);")
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            TAG="${{ inputs.tag }}"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF#refs/tags/}"
+          else
+            TAG="v${MANIFEST_VER}"
+          fi
+          TAG_VER="${TAG#v}"
+          if [ "$TAG_VER" != "$MANIFEST_VER" ]; then
+            echo "::error::Tag version ($TAG_VER) does not match manifest.json version ($MANIFEST_VER)"
+            exit 1
+          fi
+          for f in *.js; do
+            node --check "$f"
+            echo "OK $f"
+          done
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=$MANIFEST_VER" >> "$GITHUB_OUTPUT"
+
+      - name: Stage runtime extension files & package ZIP
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          STAGE="dist/CleanLine-v${VER}"
+          mkdir -p "$STAGE"
+          cp manifest.json "$STAGE/"
+          for ext in js css html png; do
+            shopt -s nullglob
+            for f in *."$ext"; do
+              cp "$f" "$STAGE/"
+            done
+          done
+          ls -la "$STAGE"
+          (cd "$STAGE" && zip -r "../CleanLine-v${VER}.zip" .)
+          ls -lh "dist/CleanLine-v${VER}.zip"
+
+      - name: Pack signed CRX3 via Chrome
+        env:
+          CRX_PRIVATE_KEY: ${{ secrets.CRX_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          VER="${{ steps.meta.outputs.version }}"
+          STAGE="$(pwd)/dist/CleanLine-v${VER}"
+          CHROME_BIN=$(command -v google-chrome || command -v google-chrome-stable || command -v chromium-browser || command -v chromium || true)
+          if [ -z "$CHROME_BIN" ]; then
+            echo "::warning::Chrome/Chromium not preinstalled; installing chromium..."
+            sudo apt-get update -qq && sudo apt-get install -y -qq chromium-browser || true
+            CHROME_BIN=$(command -v chromium-browser || command -v chromium || true)
+          fi
+          if [ -z "$CHROME_BIN" ]; then
+            echo "::warning::No Chrome binary available; skipping CRX packaging (ZIP will still be published)."
+            exit 0
+          fi
+          KEY_ARG=()
+          TMP_KEY=""
+          if [ -n "${CRX_PRIVATE_KEY:-}" ]; then
+            TMP_KEY="$(mktemp /tmp/cleanline-key-XXXXXX.pem)"
+            printf '%s\n' "$CRX_PRIVATE_KEY" > "$TMP_KEY"
+            chmod 600 "$TMP_KEY"
+            KEY_ARG=("--pack-extension-key=${TMP_KEY}")
+            echo "Using repository secret CRX_PRIVATE_KEY (stable extension ID)."
+          else
+            echo "::notice::CRX_PRIVATE_KEY secret not set; generating one-time key for CRX. Add CRX_PRIVATE_KEY secret to preserve a fixed extension ID across updates."
+          fi
+          cleanup() {
+            [ -n "$TMP_KEY" ] && rm -f "$TMP_KEY"
+            rm -f "${STAGE}.pem"
+          }
+          trap cleanup EXIT
+          xvfb-run -a "$CHROME_BIN" --no-sandbox --disable-gpu --user-data-dir="$(mktemp -d)" --pack-extension="$STAGE" "${KEY_ARG[@]}" || \
+            "$CHROME_BIN" --no-sandbox --disable-gpu --headless=new --user-data-dir="$(mktemp -d)" --pack-extension="$STAGE" "${KEY_ARG[@]}" || true
+          if [ -f "${STAGE}.crx" ]; then
+            ls -lh "${STAGE}.crx"
+          else
+            echo "::warning::CRX output was not created; continuing with ZIP release."
+          fi
+
+      - name: Build release notes from CHANGELOG.md
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const ver = process.env.REL_VER;
+          const tag = process.env.REL_TAG;
+          let section = '';
+          if (fs.existsSync('CHANGELOG.md')) {
+            const md = fs.readFileSync('CHANGELOG.md', 'utf8').replace(/\r\n/g, '\n');
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const re = new RegExp(`^##\\s+v?${escaped}\\b[^\\n]*\\n([\\s\\S]*?)(?=^---\\s*$|^##\\s+|(?![\\s\\S]))`, 'm');
+            const m = md.match(re);
+            if (m && m[1].trim()) {
+              section = m[1].trim().replace(/\[([^\]]+)\]\(file:\/\/\/[^)]+\)/g, '`$1`');
+            }
+          }
+          const body = [
+            `## 清流 Cleanline ${tag}`,
+            '',
+            section || '例行更新與問題修復，詳見 [CHANGELOG.md](CHANGELOG.md)。',
+            '',
+            '### 下載與安裝',
+            `- **Chrome（建議）**：下載下方 \`CleanLine-v${ver}.zip\` 解壓縮，於 \`chrome://extensions/\` 開啟開發人員模式 → **載入未封裝項目**（升級時覆蓋原資料夾後點「重新載入」即可保留本機設定與記錄）。`,
+            `- **Edge／Brave／支援拖曳的瀏覽器**：可直接下載 \`CleanLine-v${ver}.crx\` 安裝。`
+          ].join('\n');
+          fs.writeFileSync('dist/RELEASE_NOTES.md', body, 'utf8');
+          console.log(body);
+          EOF
+        env:
+          REL_VER: ${{ steps.meta.outputs.version }}
+          REL_TAG: ${{ steps.meta.outputs.tag }}
+
+      - name: Publish GitHub Release with assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REL_TAG: ${{ steps.meta.outputs.tag }}
+          REL_VER: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          ASSETS=("dist/CleanLine-v${REL_VER}.zip")
+          if [ -f "dist/CleanLine-v${REL_VER}.crx" ]; then
+            ASSETS+=("dist/CleanLine-v${REL_VER}.crx")
+          fi
+          if gh release view "$REL_TAG" >/dev/null 2>&1; then
+            gh release edit "$REL_TAG" --title "清流 Cleanline ${REL_TAG}" --notes-file dist/RELEASE_NOTES.md
+            gh release upload "$REL_TAG" "${ASSETS[@]}" --clobber
+          else
+            gh release create "$REL_TAG" "${ASSETS[@]}" \
+              --title "清流 Cleanline ${REL_TAG}" \
+              --notes-file dist/RELEASE_NOTES.md \
+              --latest
+          fi
