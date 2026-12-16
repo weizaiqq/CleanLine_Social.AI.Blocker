@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "清流 ｜ Bilibili、X、YouTube、Facebook、Instagram 與 Threads 推薦過濾",
   "description": "分開設定 Bilibili、X、YouTube、Facebook、Instagram 與 Threads 的 AI 推薦過濾、標註辨識、例外詞與不感興趣回饋。",
-  "version": "1.0",
+  "version": "1.0.1",
   "minimum_chrome_version": "120",
   "permissions": [
     "storage"

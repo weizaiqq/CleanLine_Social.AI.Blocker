@@ -1,6 +1,18 @@
-# 清流（Qingliu / Cleanline）v1.0 發布與迭代紀錄
+# 清流（Qingliu / Cleanline）v1.0.1 發布與迭代紀錄
 
-目前版本：**`v1.0`**（基於 `Qingliu-2.2.0` 重構擴充為六平台版本）
+目前版本：**`v1.0.1`**（基於 `Qingliu-2.2.0` 重構擴充為六平台版本）
+
+---
+
+## v1.0.1 更新摘要
+- **Bilibili 2026 主動 AI 標示全面支援**（[core.js](file:///c:/Users/YuZhe/Documents/cleanline/core.js)、[filter.js](file:///c:/Users/YuZhe/Documents/cleanline/filter.js)、[worker.js](file:///c:/Users/YuZhe/Documents/cleanline/worker.js)、[popup.html](file:///c:/Users/YuZhe/Documents/cleanline/popup.html)、[popup.js](file:///c:/Users/YuZhe/Documents/cleanline/popup.js)）：
+  - 補齊 2026 B 站新版 AI 宣告文案（`含AI生成内容`、`可能含AI生成内容`、`作者声明：该视频使用人工智能合成技术`、`疑似由AI生成` 等），排除非 AI 提醒（如「纯属虚构」「危险动作」「个人观点」）。
+  - 修復無 Cookie 呼叫觸發 HTTP 412／風控頁問題，改以唯讀 `api.bilibili.com/x/web-interface/view`（不計播放數、不寫觀看紀錄）＋ `sessionStorage` 快取，預設改為「標題或 B 站 AI 標註」、0.5 秒查詢間隔，並對舊版設定做一次性無痛升級。
+- **當前分頁右下角主題色遮擋數字徽章**（[worker.js](file:///c:/Users/YuZhe/Documents/cleanline/worker.js)、[filter.js](file:///c:/Users/YuZhe/Documents/cleanline/filter.js)）：
+  - 工具列圖示右下角即時顯示當前網頁已遮擋筆數（超過 999 顯示 `999+`，無遮擋或暫停時自動清空），底色自動套用六大網站主題色（B站 `#e94883`、X `#0c0c0e`、YT `#db0927`、FB `#1877f2`、IG `#d62976`、Th `#3b3f54`）。
+- **內建 GitHub 版本檢查更新**（[core.js](file:///c:/Users/YuZhe/Documents/cleanline/core.js)、[popup.html](file:///c:/Users/YuZhe/Documents/cleanline/popup.html)、[popup.js](file:///c:/Users/YuZhe/Documents/cleanline/popup.js)、[popup.css](file:///c:/Users/YuZhe/Documents/cleanline/popup.css)）：
+  - 面板底部顯示目前版本號與「檢查更新」按鈕，並支援 12 小時快取自動比對 GitHub Releases 最新版本，偵測到新版時顯示主題色更新橫幅與直達下載連結。
+- **文件補齊免責聲明**（[README.md](file:///c:/Users/YuZhe/Documents/cleanline/README.md)）。
 
 ---
 
@@ -67,7 +79,19 @@
 
 ---
 
-## 階段五（待實機驗收）：Threads (`www.threads.com` / `www.threads.net`) 支援（v2.5.0）
+## 階段六（已納入 v1.0.1）：Bilibili 2026 主動 AI 標示強化
+
+- **2026 新版 B 站 AI 宣告規則擴充**（[core.js](file:///c:/Users/YuZhe/Documents/cleanline/core.js)）：
+  - 補齊實測到的新版宣告文案：`含AI生成内容`、`可能含AI生成内容`、`作者声明：该视频使用人工智能合成技术`、`疑似由AI生成`、`AI生成合成内容` 等，並嚴格排除非 AI 提醒（如「纯属虚构」「危险动作，请勿模仿」「虚构演绎」）。
+  - B 站預設改為 `mode: 'both'`（標題或 B 站 AI 標註）、`feedbackMode: 'both'`、`labelInterval: 1` 秒與 `biliInspect: true`；[worker.js](file:///c:/Users/YuZhe/Documents/cleanline/worker.js) 透過 `onInstalled` 一次性無痛升級舊版預設 `mode: 'title'`，並完整保留使用者後續手動切換。
+- **輕量 `view` API 優先查驗＋備援＋快取**（[filter.js](file:///c:/Users/YuZhe/Documents/cleanline/filter.js)）：
+  - 修復 2026 B 站無 Cookie（`credentials: 'omit'`）呼叫 `view` API 回 HTTP 412 及影片頁回 25 KB 風控頁導致無法查詢的問題；改以同站瀏覽器 `buvid3`（`credentials: 'include'` ＋ `Referer: https://www.bilibili.com/`）呼叫唯讀 `https://api.bilibili.com/x/web-interface/view`（約 2 KB JSON，不寫入觀看紀錄與播放數），查詢間隔預設提速至 **0.5 秒**，並以 `sessionStorage` 快取已查結果（上限 1500 筆）。
+- **Popup 介面補強**（[popup.html](file:///c:/Users/YuZhe/Documents/cleanline/popup.html)、[popup.js](file:///c:/Users/YuZhe/Documents/cleanline/popup.js)、[popup.css](file:///c:/Users/YuZhe/Documents/cleanline/popup.css)）：B 站面板新增「背景查驗推薦影片『含 AI 生成內容／作者聲明』標註」開關、1 秒查詢間隔與即時「已查／命中標註」統計。
+- **驗證狀態**：全部 14 個 JS 檔＋`manifest.json` 語法通過；Bilibili 3/3、Threads 4/4、IG 3/3、FB 8/8、X 5/5、YouTube 4/4 無頭 Chrome 測試全數通過。
+
+---
+
+## 階段五（已驗收）：Threads (`www.threads.com` / `www.threads.net`) 支援（v2.5.0）
 
 - **2026 Threads 桌面版 DOM 與 GraphQL 支援**（[th.js](file:///c:/Users/YuZhe/Documents/cleanline/th.js)、[th_page.js](file:///c:/Users/YuZhe/Documents/cleanline/th_page.js)）：
   - 支援雙網域 `www.threads.com` 與 `www.threads.net`，從可見 `[role="navigation"]` 解析個人檔案 `/@handle`（不讀 Cookie），並自動略過自己的貼文。

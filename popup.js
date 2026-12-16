@@ -1,13 +1,80 @@
 'use strict';
 const $ = id => document.getElementById(id);
 const local = chrome.storage.local;
-const toggles = ['enabled','home','play','feedbackHome','feedbackPlay','onlyHidden','ytInspect','fbAutoGroup','fbHideSurvey','fbAds','igHideSurvey','igAds','thHideSurvey','thAds'];
+const toggles = ['enabled','home','play','feedbackHome','feedbackPlay','onlyHidden','biliInspect','ytInspect','fbAutoGroup','fbHideSurvey','fbAds','igHideSurvey','igAds','thHideSurvey','thAds'];
 const numbers = ['limit','interval','labelInterval'];
 const modes = ['mode','feedbackMode'];
 const terms = ['extra','except','feedbackKeywords','feedbackExcept'];
 let tab, cfg, ledger, status, view = 'panel', refreshTimer, toastTimer;
 let site, revision=0, pendingAccount='';
 const drafts = {};
+const REPO_API = 'https://api.github.com/repos/weizaiqq/CleanLine_Social.AI.Blocker/releases/latest';
+const REPO_TAGS_API = 'https://api.github.com/repos/weizaiqq/CleanLine_Social.AI.Blocker/tags?per_page=1';
+const REPO_RELEASES = 'https://github.com/weizaiqq/CleanLine_Social.AI.Blocker/releases';
+const UPDATE_KEY = 'updateCheck';
+const UPDATE_TTL = 12 * 3600 * 1000;
+const currentVersion = () => chrome.runtime.getManifest?.().version || '1.0.1';
+function safeReleaseUrl(url) {
+  try {
+    const u = new URL(url);
+    if (u.origin === 'https://github.com' && u.pathname.startsWith('/weizaiqq/CleanLine_Social.AI.Blocker')) return u.href;
+  } catch {}
+  return REPO_RELEASES;
+}
+function renderUpdate(info) {
+  const cur = currentVersion();
+  $('verText').textContent = 'v' + cur;
+  if (info?.latest && Qing.compareVersions(info.latest, cur) > 0) {
+    $('updateText').textContent = '發現新版本 v' + info.latest + '（目前 v' + cur + '）';
+    $('updateLink').href = safeReleaseUrl(info.url);
+    $('updateBar').hidden = false;
+  } else {
+    $('updateBar').hidden = true;
+  }
+}
+async function checkUpdates(manual = false) {
+  const cur = currentVersion();
+  $('verText').textContent = 'v' + cur;
+  const cached = (await local.get(UPDATE_KEY))[UPDATE_KEY];
+  if (!manual && cached?.checkedAt && Date.now() - cached.checkedAt < UPDATE_TTL) {
+    renderUpdate(cached);
+    return;
+  }
+  if (cached) renderUpdate(cached);
+  const btn = $('checkUpdate');
+  if (manual) { btn.disabled = true; btn.textContent = '檢查中…'; }
+  try {
+    let latest = '', url = REPO_RELEASES;
+    const res = await fetch(REPO_API, {
+      credentials:'omit', cache:'no-store',
+      headers:{Accept:'application/vnd.github+json'},
+      signal:AbortSignal.timeout(8000)
+    });
+    if (res.ok) {
+      const data = await res.json();
+      latest = String(data?.tag_name || '').replace(/^v/i, '').trim();
+      url = safeReleaseUrl(data?.html_url);
+    } else if (res.status === 404) {
+      const tRes = await fetch(REPO_TAGS_API, { credentials:'omit', cache:'no-store', signal:AbortSignal.timeout(8000) });
+      if (tRes.ok) {
+        const tags = await tRes.json();
+        latest = String(tags?.[0]?.name || '').replace(/^v/i, '').trim();
+      }
+    }
+    if (!latest) throw new Error('empty');
+    const info = { latest, url, checkedAt: Date.now() };
+    await local.set({ [UPDATE_KEY]: info });
+    renderUpdate(info);
+    if (manual) {
+      if (Qing.compareVersions(latest, cur) > 0) notice('發現新版本 v' + latest + '，請點上方「前往下載」更新。');
+      else notice('目前已是最新版本 (v' + cur + ')。');
+    }
+  } catch {
+    if (manual) notice('無法連線至 GitHub 檢查更新，請稍後再試。');
+  } finally {
+    if (manual) { btn.disabled = false; btn.textContent = '檢查更新'; }
+  }
+}
 const xWords = s=>s.replaceAll('B 站','X').replaceAll('播放頁推薦','貼文下方推薦')
   .replaceAll('首頁推薦','為你推薦').replaceAll('標題','貼文文字').replaceAll('影片','貼文')
   .replaceAll('UP 主','作者').replaceAll('內容不感興趣','不感興趣')
@@ -39,6 +106,7 @@ function setSite(value) {
   for (const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed',String(btn.dataset.site===site));
   for (const [node,original] of labels) node.data=wording(original);
   $('labelFrequency').hidden=site==='x' || site==='fb' || site==='ig' || site==='th';
+  $('biliInspectRow').hidden=site!=='bili';
   $('ytHint').hidden=site!=='yt';
   $('ytInspectRow').hidden=site!=='yt';
   $('batchRow').hidden=site==='bili' || site==='fb' || site==='ig' || site==='th';
@@ -93,10 +161,11 @@ function render() {
   const info = status?.labels;
   const reads = cfg.mode !== 'title' || (running && ['label','and','both'].includes(cfg.feedbackMode));
   $('labelStatus').textContent = x ? '只讀取貼文文字及頁面顯示的 AI 標註，略過一般回覆。' :
-    !reads ? '選用 AI 標註時，會另讀取推薦影片的公開資料。' :
+    !reads ? '選用 AI 標註時，會自動查驗推薦影片的 B 站 AI 宣告（含 AI 生成／可能含 AI／作者聲明）。' :
+    !cfg.biliInspect ? '已關閉背景 AI 標註查驗（僅檢查卡片文字與既有快取）。' :
     info?.blocked ? '暫停查詢 5 分鐘，查不到標註的影片不會因此被隱藏。' :
-    '回到頁面後，逐一查詢畫面附近的影片。' +
-    (info ? '已查 ' + info.checked + ' 部，無法確認 ' + info.unknown + ' 部。' : '');
+    '自動查詢畫面附近推薦影片的 B 站 AI 宣告（唯讀資料、不寫入觀看紀錄）。' +
+    (info?.total ? '已查 ' + info.checked + '/' + info.total + ' 部，命中標註 ' + (info.hits || 0) + ' 部' + (info.unknown ? '，無法確認 ' + info.unknown + ' 部。' : '。') : '');
   $('count').textContent = status?.page ? status.count : '—';
   const diag = status?.diagnostics;
   if(yt) {
@@ -343,6 +412,8 @@ async function init() {
   };
   $('resetAllow').onclick = () => update({allow:[]});
   $('resetSources').onclick = () => update({blockedSources:[]});
+  $('checkUpdate').onclick = () => checkUpdates(true);
+  checkUpdates(false);
   for (const btn of document.querySelectorAll('[data-view]')) {
     btn.onclick = () => {
       view = btn.dataset.view;
@@ -358,5 +429,9 @@ async function init() {
     clearTimeout(refreshTimer);
     refreshTimer = setTimeout(refresh,180);
   });
+  setInterval(() => {
+    if ((site === 'bili' || site === 'yt') && status?.labels && !status.labels.blocked &&
+        (status.labels.checked + status.labels.unknown) < status.labels.total) refresh();
+  }, 1200);
 }
 init();

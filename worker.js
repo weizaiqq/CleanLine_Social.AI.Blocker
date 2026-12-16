@@ -4,7 +4,29 @@ importScripts('core.js');
 // Serialize writes across all tabs. A reservation survives tab closure and
 // worker restarts so an ambiguous result never gets posted a second time.
 const local = chrome.storage.local;
+const BADGE_COLORS = {
+  bili: '#e94883',
+  x: '#0c0c0e',
+  yt: '#db0927',
+  fb: '#1877f2',
+  ig: '#d62976',
+  th: '#3b3f54'
+};
 let chain = Promise.resolve();
+chrome.runtime.onInstalled?.addListener(() => {
+  chain = chain.then(async () => {
+    const saved = (await local.get('config')).config;
+    if (!saved || saved.biliLabelMigrated === 2) return;
+    const next = { ...saved, biliLabelMigrated: 2 };
+    if (!saved.biliLabelMigrated) {
+      if (next.mode === 'title') next.mode = 'both';
+      if (next.feedbackMode === 'title') next.feedbackMode = 'both';
+      if (next.biliInspect === undefined) next.biliInspect = true;
+    }
+    if (next.labelInterval === 2) next.labelInterval = 0.5;
+    await local.set({ config: next });
+  }).catch(() => {});
+});
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   if (msg.type === 'resume' && sender.url === chrome.runtime.getURL('popup.html')) {
     chain = chain.then(async () => {
@@ -21,6 +43,18 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const th = ['https://www.threads.com','https://www.threads.net'].includes(sender.origin);
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
       (!x && !yt && !fb && !ig && !th && sender.origin !== 'https://www.bilibili.com') || !sender.tab) return;
+  if (msg.type === 'badge') {
+    const tabId = sender.tab.id;
+    const site = yt ? 'yt' : x ? 'x' : fb ? 'fb' : ig ? 'ig' : th ? 'th' : 'bili';
+    const n = Number.isInteger(msg.count) && msg.count > 0 ? msg.count : 0;
+    const text = n > 999 ? '999+' : n > 0 ? String(n) : '';
+    try {
+      chrome.action?.setBadgeBackgroundColor?.({ tabId, color: BADGE_COLORS[site] || '#e94883' });
+      chrome.action?.setBadgeTextColor?.({ tabId, color: '#ffffff' });
+      chrome.action?.setBadgeText?.({ tabId, text });
+    } catch {}
+    return;
+  }
   if (!['send','undo','sendBatch'].includes(msg.type)) return;
   chain = chain.then(() => msg.type === 'sendBatch' ? processBatch(msg, sender, x, yt) : processRequest(msg, sender, x, yt, fb, ig, th))
     .then(reply, () => reply({error:'無法更新本機記錄，請重新整理。'}));

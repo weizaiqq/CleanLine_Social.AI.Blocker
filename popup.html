@@ -33,6 +33,10 @@
     <button data-view="history">回饋記錄</button>
   </div>
   <p id="notice" role="status" hidden></p>
+  <div id="updateBar" hidden>
+    <span id="updateText"></span>
+    <a id="updateLink" target="_blank" rel="noreferrer" href="https://github.com/weizaiqq/CleanLine_Social.AI.Blocker/releases/latest">前往下載</a>
+  </div>
   <div id="panel">
     <section>
       <h2>本機隱藏</h2>
@@ -49,6 +53,9 @@
         </select>
       </div>
       <p id="ytHint" hidden>支援標題、卡片標註與背景匿名查驗影片頁「變造或合成的內容」宣告（不寫入觀看紀錄）。</p>
+      <div id="biliInspectRow" hidden>
+        <label class="check"><input type="checkbox" id="biliInspect">背景查驗推薦影片「含 AI 生成內容／作者聲明」標註</label>
+      </div>
       <div id="ytInspectRow" hidden>
         <label class="check"><input type="checkbox" id="ytInspect">背景查驗影片「變造或合成的內容」標註</label>
       </div>
@@ -114,7 +121,7 @@
       </div>
       <div class="line limits" id="labelFrequency">
         <label for="labelInterval">AI 標註查詢間隔</label>
-        <select id="labelInterval"><option value="2">2 秒</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option></select>
+        <select id="labelInterval"><option value="0.5">0.5 秒</option><option value="1">1 秒</option><option value="2">2 秒</option><option value="5">5 秒</option><option value="10">10 秒</option><option value="20">20 秒</option></select>
       </div>
     </section>
     <section>
@@ -144,7 +151,13 @@
     <section id="logs"></section>
   </div>
 </main>
-<footer id="footer"></footer>
+<div class="foot">
+  <footer id="footer"></footer>
+  <div class="ver-row">
+    <span id="verText"></span>
+    <button id="checkUpdate" type="button">檢查更新</button>
+  </div>
+</div>
 <dialog id="ytRisk">
   <h2>啟用 YouTube 自動回饋？</h2>
   <p>清流會在目前頻道的推薦卡片選單點選「不感興趣」，影響日後的推薦。這不會封鎖頻道。</p>

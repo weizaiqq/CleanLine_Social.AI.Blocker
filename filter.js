@@ -19,26 +19,53 @@
   const API = 'https://api.bilibili.com/x/web-interface/feedback/dislike';
   const local = chrome.storage.local;
   let cfg, match, ledger = {}, cards = new Map(), hidden = new Set(), batchPool = new Map();
-  let timer, scanTimer, scanDirty = false, sending = false, route = '', observer, lastScroll = 0;
+  let timer, scanTimer, scanDirty = false, sending = false, route = '', observer, lastScroll = 0, lastBadge = -1;
   const labels = new Map();
-  let candidates = [], reading = false, nextRead = 0, blockedUntil = 0, misses = 0;
+  const CACHE_KEY = 'qingliu_labels_v1_' + site;
+  if (!adapter || yt) {
+    try {
+      const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || '{}');
+      for (const [k, v] of Object.entries(cached)) if (typeof v === 'boolean') labels.set(k, v);
+    } catch {}
+  }
+  let candidates = [], reading = false, nextRead = 0, blockedUntil = 0, apiBypassUntil = 0, misses = 0, cacheTimer = 0;
+  function saveLabel(id, val) {
+    labels.set(id, val);
+    if (labels.size > 2500) labels.delete(labels.keys().next().value);
+    if (typeof val !== 'boolean' || (adapter && !yt)) return;
+    if (cacheTimer) return;
+    cacheTimer = setTimeout(() => {
+      cacheTimer = 0;
+      try {
+        const obj = {};
+        let n = 0;
+        for (const [k, v] of [...labels.entries()].reverse()) {
+          if (typeof v !== 'boolean') continue;
+          obj[k] = v;
+          if (++n >= 1500) break;
+        }
+        sessionStorage.setItem(CACHE_KEY, JSON.stringify(obj));
+      } catch {}
+    }, 600);
+  }
   const labelStore = yt ? {
     get: id => labels.get(id),
-    set: (id, val) => { labels.set(id, val); },
+    set: (id, val) => { saveLabel(id, val); },
     queue: (el, id) => { candidates.push({el, id}); }
   } : null;
   function inspectStatus() {
     const ids = new Set(candidates.map(item => item.id));
-    let checked = 0, unknown = 0;
+    let checked = 0, unknown = 0, hits = 0;
     for (const id of ids) {
-      if (labels.get(id) === null) unknown++;
-      else if (labels.has(id)) checked++;
+      const v = labels.get(id);
+      if (v === null) unknown++;
+      else if (labels.has(id)) { checked++; if (v === true) hits++; }
     }
-    return {checked, unknown, total:ids.size, blocked:Date.now() < blockedUntil};
+    return {checked, unknown, hits, total:ids.size, blocked:Date.now() < blockedUntil};
   }
   async function inspectNext() {
     if (!chrome.runtime.id || reading || !cfg.enabled || !candidates.length ||
-        (yt && !cfg.ytInspect) || !page() || document.hidden || !document.hasFocus() || route !== routeKey() ||
+        (yt && !cfg.ytInspect) || (!adapter && !cfg.biliInspect) || !page() || document.hidden || route !== routeKey() ||
         Date.now() < Math.max(nextRead,blockedUntil)) return;
     let chosen, nearest = Infinity;
     for (const item of candidates) {
@@ -56,31 +83,53 @@
     }
     if (!chosen) return;
     const {id, link} = chosen;
-    let url = '';
+    let url = '', token = '';
     if (yt) {
       url = 'https://www.youtube.com/watch?v=' + id;
     } else {
-      const token = Qing.path(link.pathname).split('/')[2];
+      token = Qing.path(link.pathname).split('/')[2];
       if (Qing.aid(token) !== id) return;
       url = 'https://www.bilibili.com/video/' + token + '/';
     }
     reading = true;
     let result = null;
     try {
-      // Read the anonymous public HTML as text. No player, scripts or watch report.
-      const res = await fetch(url, {
-        credentials:'omit', referrerPolicy:'no-referrer', mode:'same-origin',
-        signal:AbortSignal.timeout(10000)
-      });
-      if ([403,412,429].includes(res.status)) blockedUntil = Date.now() + 300000;
-      if (res.ok) {
-        const html = await res.text();
-        result = yt ? Qing.readYtDeclaration(html,id) : Qing.readDeclaration(html,id);
+      if (!yt && Date.now() >= apiBypassUntil) {
+        // Fast path: Bilibili's read-only view metadata JSON (~2KB, no view/history write).
+        // Must include same-site browser buvid3 cookie + origin referrer to avoid HTTP 412 WAF blocks.
+        const apiUrl = /^BV1/i.test(token)
+          ? 'https://api.bilibili.com/x/web-interface/view?bvid=' + encodeURIComponent(token)
+          : 'https://api.bilibili.com/x/web-interface/view?aid=' + encodeURIComponent(id);
+        try {
+          const apiRes = await fetch(apiUrl, {
+            credentials:'include', referrerPolicy:'strict-origin-when-cross-origin', mode:'cors',
+            signal:AbortSignal.timeout(8000)
+          });
+          if ([403,412,429].includes(apiRes.status)) blockedUntil = Date.now() + 300000;
+          else if (apiRes.ok) {
+            const json = await apiRes.json();
+            if (json?.code === -412 || json?.code === -799) blockedUntil = Date.now() + 300000;
+            else result = Qing.readBiliView(json, id);
+          }
+        } catch {
+          apiBypassUntil = Date.now() + 300000;
+        }
+      }
+      if (result === null && Date.now() >= blockedUntil) {
+        // Anonymous public HTML fallback. No player, scripts or watch report.
+        const res = await fetch(url, {
+          credentials:'omit', referrerPolicy:'no-referrer', mode:'same-origin',
+          signal:AbortSignal.timeout(10000)
+        });
+        if ([403,412,429].includes(res.status)) blockedUntil = Date.now() + 300000;
+        if (res.ok) {
+          const html = await res.text();
+          result = yt ? Qing.readYtDeclaration(html,id) : Qing.readDeclaration(html,id);
+        }
       }
     } catch {}
     finally {
-      labels.set(id,result);
-      if (labels.size > 2500) labels.delete(labels.keys().next().value);
+      saveLabel(id,result);
       misses = result === null ? misses+1 : 0;
       if (misses >= 3) { blockedUntil = Date.now()+300000; misses = 0; }
       nextRead = Date.now()+cfg.labelInterval*1000;
@@ -119,8 +168,9 @@
     if (!id || cfg.allow.includes(id) || (area === 'play' && id === Qing.video(location))) return;
     let declared = false;
     if (needsLabel) {
-      const badge = el.querySelector('.video-argue .argue-text,.argue-text,.bili-video-card__info--argue');
-      if (Qing.isDeclaration(badge?.textContent)) labels.set(id,true);
+      for (const badge of el.querySelectorAll('.video-argue .argue-text,.argue-text,.bili-video-card__info--argue,.bili-video-card__info--icon-text')) {
+        if (Qing.isDeclaration(badge.textContent)) { saveLabel(id,true); break; }
+      }
       candidates.push({el,link,id});
       declared = labels.get(id) === true;
     }
@@ -172,9 +222,17 @@
     for (const el of hidden) if (!next.has(el)) el.removeAttribute(ATTR);
     hidden = next;
     cards = found;
+    const hiddenCount = cfg.enabled && area ? [...cards.values()].filter(r => r.reason).length : 0;
+    if (hiddenCount !== lastBadge) {
+      lastBadge = hiddenCount;
+      try { chrome.runtime.sendMessage?.({ type: 'badge', count: hiddenCount })?.catch?.(() => {}); } catch {}
+    }
     if (!timer && !sending && cfg.account && (cards.size || batchPool.size)) {
       const fastBatch = (yt && cfg.ytBatch) || (x && cfg.xBatch);
       schedule(fastBatch ? 350 : 500);
+    }
+    if ((!adapter || yt) && candidates.length && !reading && Date.now() >= Math.max(nextRead, blockedUntil)) {
+      inspectNext();
     }
   }
   // Leading-edge scan hides newly inserted X/YouTube cards before first paint to avoid flicker.
@@ -410,7 +468,7 @@
       document.addEventListener('yt-navigate-finish',() => rescan(true));
       document.addEventListener('yt-page-data-updated',() => rescan(true));
     }
-    const checkTimer = (x || fb || ig || th) ? null : setInterval(inspectNext,650);
+    const checkTimer = (x || fb || ig || th) ? null : setInterval(inspectNext,300);
     const monitor = setInterval(() => {
       if (!chrome.runtime.id) {
         observer.disconnect(); clearInterval(monitor); clearInterval(checkTimer); clearTimeout(timer);

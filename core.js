@@ -5,16 +5,17 @@ const Qing = (() => {
     account: '', limit: 100, allow: [], mode: 'title',
     feedbackMode: 'title', onlyHidden: true, feedbackHome: true, feedbackPlay: true,
     feedbackExcept: '', feedbackKeywords: '', interval: 8, labelInterval: 2,
-    ytInspect: true, ytBatch: false, xBatch: false, fbAutoGroup: true, fbHideSurvey: true, fbAds: true,
+    ytInspect: true, biliInspect: true, ytBatch: false, xBatch: false, fbAutoGroup: true, fbHideSurvey: true, fbAds: true,
     igHideSurvey: true, igAds: true, thHideSurvey: true, thAds: true, blockedSources: []
   };
   function settings(value) {
     const cfg = {...defaults,...value};
     for (const [name,values] of Object.entries({
-      interval:[1,2,3,5,8,15,30,60,120], labelInterval:[2,5,10,20]
+      interval:[1,2,3,5,8,15,30,60,120], labelInterval:[0.5,1,2,5,10,20]
     })) if (!values.includes(cfg[name])) cfg[name] = defaults[name];
     cfg.limit = Number.isInteger(cfg.limit) ? Math.max(1,Math.min(500,cfg.limit)) : 1;
     cfg.ytInspect = cfg.ytInspect !== false;
+    cfg.biliInspect = cfg.biliInspect !== false;
     cfg.ytBatch = cfg.ytBatch === true;
     cfg.xBatch = cfg.xBatch === true;
     cfg.fbAutoGroup = cfg.fbAutoGroup !== false;
@@ -30,7 +31,7 @@ const Qing = (() => {
   const keys = site => site === 'th' ? ['thConfig','thLedger'] : site === 'ig' ? ['igConfig','igLedger'] : site === 'fb' ? ['fbConfig','fbLedger'] : site === 'yt' ? ['ytConfig','ytLedger'] : site === 'x' ? ['xConfig','xLedger'] : ['config','ledger'];
   function configFor(site,value) {
     const preset = (site === 'fb' || site === 'ig' || site === 'th') ? {mode:'both',interval:8,limit:15,feedbackPlay:false} :
-      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {};
+      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {mode:'both',feedbackMode:'both',labelInterval:0.5};
     return settings({...preset,...value,site});
   }
   const day = () => new Date().toLocaleDateString('sv-SE');
@@ -131,17 +132,31 @@ const Qing = (() => {
   function isDeclaration(text) {
     if (typeof text !== 'string') return false;
     const value = normalize(text).replace(/\s+/g,'');
-    return /^(?:(?:本|该|該)?(?:作品|视频|影片|視頻))?(?:含有?|包含)(?:ai|人工智能|人工智慧)生成(?:合成)?[内內]容[。.]?$/.test(value);
+    if (!value || value.length > 80) return false;
+    return /(?:(?:含有?|包含|由|使用|采用|採用|涉及|疑似|可能(?:含有?|由)?)(?:ai|aigc|人工智能|人工智慧)(?:辅助|輔助)?(?:生成|合成|制作|製作|创作|創作|技术|技術)|(?:ai|aigc|人工智能|人工智慧)(?:辅助|輔助)?(?:生成|合成)(?:合成)?(?:[内內]容|技[术術]|[视視][频頻]|影片|画面|畫面|音频|音頻|声音|聲音))/.test(value);
+  }
+  function readBiliView(json, id) {
+    if (!json || json.code !== 0 || !json.data) return null;
+    const data = json.data;
+    if (String(data.aid) !== id || (data.bvid && aid(data.bvid) !== id)) return null;
+    const msg = data.argue_info?.argue_msg;
+    return typeof msg === 'string' ? isDeclaration(msg) : false;
   }
   // Never execute page scripts or search the whole HTML for the disclosure.
   function readDeclaration(html, id) {
+    if (typeof html !== 'string' || !id) return null;
     const part = /<script\b[^>]*>\s*window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?)\s*(?:;\s*\(function\s*\(|;?\s*<\/script>)/i.exec(html);
-    if (!part) return null;
+    let raw = part?.[1] || '';
+    if (!raw) {
+      const marker = /window\.__INITIAL_STATE__\s*=\s*\{/.exec(html);
+      if (marker) raw = extractJsonObject(html, marker.index + marker[0].length - 1);
+    }
+    if (!raw) return null;
     try {
-      const data = JSON.parse(part[1]).videoData;
+      const data = JSON.parse(raw).videoData;
       if (!data || String(data.aid) !== id || (data.bvid && aid(data.bvid) !== id)) return null;
       const msg = data.argue_info?.argue_msg;
-      return typeof msg === 'string' ? isDeclaration(msg) : null;
+      return typeof msg === 'string' ? isDeclaration(msg) : false;
     } catch { return null; }
   }
   function extractJsonObject(str, start) {
@@ -210,6 +225,16 @@ const Qing = (() => {
       return hasYtDisclosure(data);
     } catch { return null; }
   }
-  return { settings, keys, configFor, day, matcher, policy, aid, path, video, readDeclaration, readYtDeclaration, isDeclaration };
+  function compareVersions(a, b) {
+    const pa = String(a || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const pb = String(b || '').replace(/^v/i, '').split('.').map(n => parseInt(n, 10) || 0);
+    const len = Math.max(pa.length, pb.length);
+    for (let i = 0; i < len; i++) {
+      const da = pa[i] || 0, db = pb[i] || 0;
+      if (da !== db) return da > db ? 1 : -1;
+    }
+    return 0;
+  }
+  return { settings, keys, configFor, day, matcher, policy, aid, path, video, readBiliView, readDeclaration, readYtDeclaration, isDeclaration, compareVersions };
 })();
 
