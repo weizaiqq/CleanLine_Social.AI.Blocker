@@ -19,7 +19,7 @@
   const API = 'https://api.bilibili.com/x/web-interface/feedback/dislike';
   const local = chrome.storage.local;
   let cfg, match, ledger = {}, cards = new Map(), hidden = new Set(), batchPool = new Map();
-  let timer, scanTimer, scanDirty = false, sending = false, route = '', observer, lastScroll = 0, lastBadge = -1;
+  let timer, scanTimer, scanDirty = false, sending = false, route = '', observer, lastScroll = 0, lastBadge = -1, lastScan = 0;
   const labels = new Map();
   const CACHE_KEY = 'qingliu_labels_v1_' + site;
   if (!adapter || yt) {
@@ -185,6 +185,7 @@
     return {id, mid, title, reason, feedback, declared, page:area, overseas, track:track.slice(0,180)};
   }
   function scan() {
+    lastScan = Date.now();
     candidates = [];
     if(adapter) adapter.begin();
     const nextRoute = routeKey();
@@ -223,7 +224,7 @@
     hidden = next;
     cards = found;
     const hiddenCount = cfg.enabled && area ? [...cards.values()].filter(r => r.reason).length : 0;
-    if (hiddenCount !== lastBadge) {
+    if (hiddenCount !== lastBadge && chrome.runtime?.id) {
       lastBadge = hiddenCount;
       try { chrome.runtime.sendMessage?.({ type: 'badge', count: hiddenCount })?.catch?.(() => {}); } catch {}
     }
@@ -405,7 +406,8 @@
       return;
     }
     if (msg.type === 'status') {
-      scan();
+      if (!lastScan || route !== routeKey() || msg.rescan) scan();
+      else if (Date.now() - lastScan > 1500) rescan();
       const account = login();
       reply({site,page:page(), account, count:[...cards.values()].filter(x=>x.reason).length, waiting:waiting(account).length, labels:inspectStatus(),
         diagnostics:adapter?adapter.diagnostics():undefined,items:[...cards.values()].slice(0,100)});
@@ -464,6 +466,19 @@
     window.addEventListener('pageshow',wake);
     window.addEventListener('wheel',onWheel,{passive:true,capture:true});
     document.addEventListener('visibilitychange',wake);
+    // Zero-idle-cost pre-warm: wakes the MV3 extension host only when the pointer moves toward the top toolbar or tab activates.
+    let lastWarm = 0;
+    const warm = () => {
+      if (!chrome.runtime?.id || document.hidden) return;
+      const now = Date.now();
+      if (now - lastWarm < 20000) return;
+      lastWarm = now;
+      try { chrome.runtime.sendMessage?.({ type: 'ping' })?.catch?.(() => {}); } catch {}
+    };
+    document.documentElement.addEventListener('mouseleave', ev => {
+      if (ev.clientY <= 80) warm();
+    });
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) warm(); });
     if (yt) {
       document.addEventListener('yt-navigate-finish',() => rescan(true));
       document.addEventListener('yt-page-data-updated',() => rescan(true));

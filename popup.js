@@ -13,7 +13,17 @@ const REPO_TAGS_API = 'https://api.github.com/repos/weizaiqq/CleanLine_Social.AI
 const REPO_RELEASES = 'https://github.com/weizaiqq/CleanLine_Social.AI.Blocker/releases';
 const UPDATE_KEY = 'updateCheck';
 const UPDATE_TTL = 12 * 3600 * 1000;
-const currentVersion = () => chrome.runtime.getManifest?.().version || '1.0.1';
+const FAST_CACHE_KEY = 'ql_fast_v1';
+function readFastCache() {
+  try { return JSON.parse(localStorage.getItem(FAST_CACHE_KEY) || 'null'); } catch { return null; }
+}
+function writeFastCache(patch) {
+  try {
+    const prev = readFastCache() || {};
+    localStorage.setItem(FAST_CACHE_KEY, JSON.stringify({ ...prev, ...patch }));
+  } catch {}
+}
+const currentVersion = () => chrome.runtime.getManifest?.().version || '1.0.2';
 function safeReleaseUrl(url) {
   try {
     const u = new URL(url);
@@ -71,6 +81,7 @@ async function checkUpdates(manual = false) {
     }
   } catch {
     if (manual) notice('無法連線至 GitHub 檢查更新，請稍後再試。');
+    else Promise.resolve(local.set({ [UPDATE_KEY]: { ...(cached || {}), checkedAt: Date.now() - UPDATE_TTL + 3600000 } })).catch(() => {});
   } finally {
     if (manual) { btn.disabled = false; btn.textContent = '檢查更新'; }
   }
@@ -93,18 +104,26 @@ const thWords = s=>s.replaceAll('B 站','Threads').replaceAll('播放頁推薦',
   .replace('只送出貼文文字命中的貼文。單靠 AI 標註命中時不送出。','只回饋文字命中的貼文。只有 AI 標註時不送出。');
 const wording = s=>site==='x' ? xWords(s) : site==='fb' ? fbWords(s) : site==='ig' ? igWords(s) : site==='th' ? thWords(s) : site==='yt' ? s.replaceAll('B 站','YouTube').replaceAll('內容不感興趣','不感興趣').replaceAll('UP 主','頻道') : s;
 const labels=[];
-for (const root of [$('panel'),$('advanced')]) {
-  const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
-  while(walker.nextNode()) {
-    const node=walker.currentNode;
-    if (xWords(node.data)!==node.data) labels.push([node,node.data]);
+let labelsReady=false;
+function ensureLabels() {
+  if (labelsReady) return;
+  labelsReady=true;
+  for (const root of [$('panel'),$('advanced')]) {
+    const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);
+    while(walker.nextNode()) {
+      const node=walker.currentNode;
+      if (xWords(node.data)!==node.data) labels.push([node,node.data]);
+    }
   }
 }
 function setSite(value) {
   site=value;
   document.documentElement.dataset.site=site;
   for (const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed',String(btn.dataset.site===site));
-  for (const [node,original] of labels) node.data=wording(original);
+  if (site!=='bili' || labelsReady) {
+    ensureLabels();
+    for (const [node,original] of labels) node.data=wording(original);
+  }
   $('labelFrequency').hidden=site==='x' || site==='fb' || site==='ig' || site==='th';
   $('biliInspectRow').hidden=site!=='bili';
   $('ytHint').hidden=site!=='yt';
@@ -120,7 +139,15 @@ function setSite(value) {
 function readTerms() {
   return {builtIn:$('builtIn').checked,...Object.fromEntries(terms.map(name=>[name,$(name).value]))};
 }
-const ask = message => chrome.tabs.sendMessage(tab.id,message,{frameId:0}).catch(() => null);
+const ask = (message, timeoutMs = 900) => {
+  if (!tab?.id) return Promise.resolve(null);
+  return new Promise(resolve => {
+    let done = false;
+    const finish = val => { if (done) return; done = true; clearTimeout(t); resolve(val); };
+    const t = setTimeout(() => finish(null), timeoutMs);
+    Promise.resolve(chrome.tabs.sendMessage(tab.id, message, {frameId:0})).then(finish, () => finish(null));
+  });
+};
 function notice(text) {
   clearTimeout(toastTimer);
   $('notice').textContent = text;
@@ -287,33 +314,41 @@ function render() {
     container.append(entry);
   }
 }
-async function refresh(loadFields=false) {
+let userPickedSite = false;
+function applyStorage(data, loadFields=false) {
+  const [key, log] = Qing.keys(site);
+  cfg = Qing.configFor(site, data[key]);
+  ledger = data[log] || {};
+  if (loadFields) {
+    const form = drafts[site] || cfg;
+    $('builtIn').checked = form.builtIn;
+    for (const name of terms) $(name).value = form[name];
+  }
+}
+async function refresh(loadFields=false, preloadedPage=undefined) {
   const version=++revision;
   const [key,log]=Qing.keys(site);
-  const [data, page] = await Promise.all([local.get([key,log]), ask({type:'status'})]);
+  const pagePromise = preloadedPage !== undefined ? Promise.resolve(preloadedPage) : ask({type:'status'});
+  const [data, page] = await Promise.all([local.get([key,log]), pagePromise]);
   if(version!==revision) return;
-  cfg = Qing.configFor(site,data[key]); ledger = data[log] || {}; status = page?.site===site?page:null;
-  if (loadFields) {
-    const form=drafts[site] || cfg;
-    $('builtIn').checked = form.builtIn;
-    for(const name of terms) $(name).value=form[name];
-  }
+  applyStorage(data, loadFields);
+  status = page?.site===site?page:null;
   render();
 }
 async function update(patch) {
   const target=site;
   ++revision;
   cfg = {...cfg, ...patch};
-  await local.set({[Qing.keys(site)[0]]:cfg});
+  const [key] = Qing.keys(site);
+  writeFastCache({ lastSite: site, [key]: cfg });
+  await local.set({[key]:cfg});
   if(site===target) await refresh();
 }
 async function init() {
-  [tab] = await chrome.tabs.query({active:true,currentWindow:true});
-  const current=await ask({type:'status'});
-  setSite(['x','yt','fb','ig','th'].includes(current?.site)?current.site:'bili');
-  await refresh(true);
+  // Bind all controls immediately so the popup is interactive on frame 1.
   for (const btn of document.querySelectorAll('nav button')) btn.onclick=async()=>{
     if (btn.dataset.site===site) return;
+    userPickedSite = true;
     drafts[site]=readTerms();
     clearTimeout(refreshTimer);
     $('rules').open=false;
@@ -338,7 +373,7 @@ async function init() {
   $('auto').onchange = async () => {
     if (!$('auto').checked) return update({account:'',xConsent:false,ytConsent:false,fbConsent:false,igConsent:false,thConsent:false});
     const target=site;
-    const current = await ask({type:'status'});
+    const current = await ask({type:'status', rescan:true}, 1500);
     if (site!==target) return;
     if (!current?.account || !current.page || current.site!==site) {
       $('auto').checked = false;
@@ -353,7 +388,7 @@ async function init() {
   };
   $('ytRefuse').onclick=()=>$('ytRisk').close();
   $('ytAccept').onclick=async()=>{
-    const current=await ask({type:'status'});
+    const current=await ask({type:'status', rescan:true}, 1500);
     $('ytRisk').close();
     if(site!=='yt' || current?.site!=='yt' || !current.page || !pendingAccount || current.account!==pendingAccount)
       return notice('頁面或頻道已變更，請重新啟用。');
@@ -361,7 +396,7 @@ async function init() {
   };
   $('fbRefuse').onclick=()=>$('fbRisk').close();
   $('fbAccept').onclick=async()=>{
-    const current=await ask({type:'status'});
+    const current=await ask({type:'status', rescan:true}, 1500);
     $('fbRisk').close();
     if(site!=='fb' || current?.site!=='fb' || !current.page || !pendingAccount || current.account!==pendingAccount)
       return notice('頁面或帳號已變更，請重新啟用。');
@@ -369,7 +404,7 @@ async function init() {
   };
   $('igRefuse').onclick=()=>$('igRisk').close();
   $('igAccept').onclick=async()=>{
-    const current=await ask({type:'status'});
+    const current=await ask({type:'status', rescan:true}, 1500);
     $('igRisk').close();
     if(site!=='ig' || current?.site!=='ig' || !current.page || !pendingAccount || current.account!==pendingAccount)
       return notice('頁面或帳號已變更，請重新啟用。');
@@ -377,7 +412,7 @@ async function init() {
   };
   $('thRefuse').onclick=()=>$('thRisk').close();
   $('thAccept').onclick=async()=>{
-    const current=await ask({type:'status'});
+    const current=await ask({type:'status', rescan:true}, 1500);
     $('thRisk').close();
     if(site!=='th' || current?.site!=='th' || !current.page || !pendingAccount || current.account!==pendingAccount)
       return notice('頁面或帳號已變更，請重新啟用。');
@@ -385,7 +420,7 @@ async function init() {
   };
   $('refuse').onclick=()=>$('risk').close();
   $('accept').onclick=async()=>{
-    const current=await ask({type:'status'});
+    const current=await ask({type:'status', rescan:true}, 1500);
     $('risk').close();
     if(site!=='x' || current?.site!=='x' || !current.page || current.account!==pendingAccount)
       return notice('頁面或帳號已變更，請重新啟用。');
@@ -413,7 +448,6 @@ async function init() {
   $('resetAllow').onclick = () => update({allow:[]});
   $('resetSources').onclick = () => update({blockedSources:[]});
   $('checkUpdate').onclick = () => checkUpdates(true);
-  checkUpdates(false);
   for (const btn of document.querySelectorAll('[data-view]')) {
     btn.onclick = () => {
       view = btn.dataset.view;
@@ -433,5 +467,56 @@ async function init() {
     if ((site === 'bili' || site === 'yt') && status?.labels && !status.labels.blocked &&
         (status.labels.checked + status.labels.unknown) < status.labels.total) refresh();
   }, 1200);
+
+  // 1. Synchronous 0ms first paint from popup localStorage mirror.
+  const fast = readFastCache();
+  const initialSite = ['bili','x','yt','fb','ig','th'].includes(fast?.lastSite) ? fast.lastSite : 'bili';
+  setSite(initialSite);
+  applyStorage(fast || {}, true);
+  render();
+  renderUpdate(fast?.[UPDATE_KEY]);
+
+  // 2. Run tab status IPC and lean chrome.storage.local read in parallel.
+  const tabStatusPromise = Promise.resolve(chrome.tabs.query({active:true,currentWindow:true}))
+    .then(async r => {
+      tab = r?.[0];
+      return ask({type:'status'}, 500);
+    }, () => null);
+
+  const [initKey, initLog] = Qing.keys(initialSite);
+  const savedPromise = Promise.resolve(local.get(['lastSite', initKey, initLog, UPDATE_KEY]))
+    .then(d => d || {}, () => ({}));
+
+  const current = await tabStatusPromise;
+  if (current?.site && ['bili','x','yt','fb','ig','th'].includes(current.site)) {
+    writeFastCache({ lastSite: current.site });
+    if (!userPickedSite) {
+      if (current.site !== site) {
+        setSite(current.site);
+        applyStorage(fast || {}, true);
+      }
+      status = current;
+      render();
+    } else if (current.site === site) {
+      status = current;
+      render();
+    }
+  }
+
+  const saved = await savedPromise;
+  let activeData = saved;
+  const [curKey, curLog] = Qing.keys(site);
+  if (curKey !== initKey) {
+    const extra = await local.get([curKey, curLog]);
+    activeData = { ...saved, ...extra };
+  }
+  applyStorage(activeData, true);
+  render();
+  renderUpdate(saved[UPDATE_KEY]);
+  writeFastCache({ lastSite: current?.site || site, [curKey]: activeData[curKey], [curLog]: activeData[curLog], [UPDATE_KEY]: saved[UPDATE_KEY] });
+  if (current?.site && current.site !== saved.lastSite) Promise.resolve(local.set({lastSite: current.site})).catch(() => {});
+
+  // Run passive update check after popup is settled so network never delays popup appearance.
+  setTimeout(() => checkUpdates(false), 500);
 }
 init();

@@ -1,5 +1,7 @@
 'use strict';
-importScripts('core.js');
+if (typeof Qing === 'undefined') {
+  try { importScripts('core.js'); } catch { importScripts('./core.js'); }
+}
 
 // Serialize writes across all tabs. A reservation survives tab closure and
 // worker restarts so an ambiguous result never gets posted a second time.
@@ -43,6 +45,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   const th = ['https://www.threads.com','https://www.threads.net'].includes(sender.origin);
   if (sender.id !== chrome.runtime.id || sender.frameId !== 0 ||
       (!x && !yt && !fb && !ig && !th && sender.origin !== 'https://www.bilibili.com') || !sender.tab) return;
+  if (msg.type === 'ping') return;
   if (msg.type === 'badge') {
     const tabId = sender.tab.id;
     const site = yt ? 'yt' : x ? 'x' : fb ? 'fb' : ig ? 'ig' : th ? 'th' : 'bili';

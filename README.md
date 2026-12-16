@@ -1,4 +1,4 @@
-# 清流 Cleanline v1.0.1
+$11.0.2
 
 > Bilibili、X、YouTube、Facebook、Instagram 與 Threads 六平台 AI 推薦過濾與靜默「不感興趣」回饋 Chrome 擴充功能（Manifest V3）
 <img width="472" height="552" alt="image" src="https://github.com/user-attachments/assets/0b751eb3-ef4f-414d-9ae6-3f6a98038ebc" />
@@ -28,6 +28,15 @@
 | **Facebook** | 動態消息首頁、推薦社團列 | 貼文文字、AI 社團名、AI 標註、AI 廣告 | 僅未追蹤推薦與 AI 廣告（「沒興趣」） |
 | **Instagram** | 首頁動態、探索頁（`/explore/`） | 文案、圖片 alt、GraphQL 與 Meta AI 標註 | 僅未追蹤推薦與 AI 廣告（「沒興趣」） |
 | **Threads** | 「為你推薦」（`/`）、「追蹤中」（`/following`） | 串文文字、主題標籤、自引與 Meta AI 標註 | 僅「為你推薦」與 AI 廣告（「不感興趣」） |
+
+## 演算法影響個人實測觀察
+
+以下為實際開啟自動「不感興趣」回饋並持續使用一段時間後的個人體感整理（實際效果仍會隨帳號互動與平台演算法調整而異）：
+
+- **X (`x.com`)**：開啟自動「不感興趣」後，首頁「為你推薦」中的 AI 內容已大幅減少，幾乎接近沒有。
+- **YouTube**：開啟自動「不感興趣」後，首頁與播放頁右側推薦的 AI 影片已明顯減少，但偶爾仍會有零星出現，搭配本機隱藏與背景 AI 標註查驗可進一步清乾淨。
+- **Bilibili**：單次回饋對 B 站演算法的即時影響極為有限，仍可能持續推送同類內容；鼓勵使用者長期保持開啟本擴充功能，持續累積不感興趣回饋並搭配本機隱藏與 AI 標註過濾，讓演算法逐步減少 AI 推送。
+- **Facebook / Instagram / Threads**：支援本機隱藏、AI 標註與原生「沒興趣／不感興趣」回饋（預設僅對未追蹤推薦與 AI 贊助貼文送出，不影響好友、已追蹤帳號與一般廣告）。
 
 ## 安裝方式（Chrome / Edge 120+）
 

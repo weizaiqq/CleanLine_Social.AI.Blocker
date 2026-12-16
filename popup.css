@@ -1,7 +1,7 @@
 *{box-sizing:border-box}
 :root{--fg:#362631;--muted:#73616c;--accent:#e94883;--ink:#a72258;--line:#efdee6;--wash:#ffe2ee;--paper:#fff;--bg:#fff7fa;--stats:#cc326c}
 :root[data-site=x]{--fg:#151518;--muted:#5e6066;--accent:#0c0c0e;--ink:#111;--line:#e0e1e4;--wash:#e5e5e9;--bg:#f6f6f7;--stats:#111113}
-body{width:400px;margin:0;color:var(--fg);background:var(--bg);font:14px/1.55 "Microsoft JhengHei",system-ui,sans-serif}
+body{width:400px;margin:0;color:var(--fg);background:var(--bg);font:14px/1.55 sans-serif}
 header,.line,.switch,.check,.scopes label,.entry,header>div{display:flex;align-items:center;gap:8px}
 header{padding:12px 14px;gap:9px}
 .mark{display:grid;place-items:center;width:36px;height:36px;background:var(--accent);border-radius:11px}
@@ -10,7 +10,7 @@ header{padding:12px 14px;gap:9px}
 .mark i:before{width:23px;top:-7px;left:-3px}
 .mark i:after{width:10px;top:3px;left:3.5px}
 nav{margin-left:auto;display:flex;align-items:center;padding:3px;background:var(--paper);border:1px solid var(--line);border-radius:22px}
-nav button{font:700 14px/1.2 system-ui;border:none;border-radius:20px;padding:7px 14px;min-width:47px}
+nav button{font:700 14px/1.2 sans-serif;border:none;border-radius:20px;padding:7px 14px;min-width:47px}
 nav button[aria-pressed=true]{background:var(--accent);color:#fff}
 nav button[data-site=bili]{font-weight:800}
 nav button[data-site=x]{font-size:16px;padding-block:6px}
@@ -21,9 +21,9 @@ p{margin:7px 0 4px;line-height:1.65}
 header .switch{margin-left:6px;color:var(--ink);font-weight:700;font-size:12px}
 main{padding:0 14px}
 section{background:var(--paper);border:1px solid var(--line);border-radius:14px;padding:13px 14px;margin:0 0 10px}
-#stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;background:var(--stats);color:white;font-size:12px;padding:10px 0;border:none}
+#stats{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;background:var(--stats);color:white;font-size:11.5px;padding:7px 0;border:none}
 #stats div+div{border-left:1px solid #ffffff30}
-strong{display:block;font:600 27px/1.25 system-ui;color:#fff;font-variant-numeric:tabular-nums}
+strong{display:block;font:600 22px/1.2 sans-serif;color:#fff;font-variant-numeric:tabular-nums}
 h2,b,summary{font-size:14px;font-weight:700;margin:0}
 label,summary,input,button,select{cursor:pointer}
 .switch,.line{justify-content:space-between}

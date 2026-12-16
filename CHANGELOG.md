@@ -1,6 +1,19 @@
-# 清流（Qingliu / Cleanline）v1.0.1 發布與迭代紀錄
+# 清流（Qingliu / Cleanline）v1.0.2 發布與迭代紀錄
 
-目前版本：**`v1.0.1`**（基於 `Qingliu-2.2.0` 重構擴充為六平台版本）
+目前版本：**`v1.0.2`**（基於 `Qingliu-2.2.0` 重構擴充為六平台版本）
+
+---
+
+## v1.0.2 更新摘要
+- **徹底修復閒置後首次開啟 Popup 卡頓數秒問題（零背景耗能）**（[popup.css](file:///c:/Users/YuZhe/Documents/cleanline/popup.css)、[popup.js](file:///c:/Users/YuZhe/Documents/cleanline/popup.js)、[filter.js](file:///c:/Users/YuZhe/Documents/cleanline/filter.js)、[worker.js](file:///c:/Users/YuZhe/Documents/cleanline/worker.js)）：
+  - 移除 `popup.css` 具名字型（`"Microsoft JhengHei"`、`system-ui`）改採瀏覽器快取通用 `sans-serif`，根除 Windows DirectWrite 冷啟掃描系統字型導致主執行緒凍結 4–6.9 秒的問題。
+  - Popup 改採 `localStorage` 同步快照首幀直繪、精簡併行讀取設定與單次快取 `status` 查詢（不再重複觸發全頁同步重掃），更新檢查延後執行並加入錯誤冷卻。
+  - 新增滑鼠移向工具列／切回支援分頁時的單次輕量預熱（零背景定時器），並強化 `worker.js` 重載時 `importScripts` 容錯保護。
+- **介面微調與文件補強**（[popup.css](file:///c:/Users/YuZhe/Documents/cleanline/popup.css)、[README.md](file:///c:/Users/YuZhe/Documents/cleanline/README.md)）：
+  - 微調 Popup 頂部統計數字尺寸與留白，維持 Chrome 原生主題色分頁數字徽章。
+  - `README.md` 新增各平台演算法影響個人實測觀察（X、YouTube、Bilibili 及 Meta 系說明）。
+- **自動化發布流水線**（[.github/workflows/release.yml](file:///c:/Users/YuZhe/Documents/cleanline/.github/workflows/release.yml)、[scripts/release.ps1](file:///c:/Users/YuZhe/Documents/cleanline/scripts/release.ps1)）：
+  - 支援標籤觸發全自動語法驗證、固定簽章金鑰打包 `.crx`＋`.zip` 與自動上架 GitHub Release。
 
 ---
 
