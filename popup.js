@@ -249,7 +249,7 @@ function render() {
     fb ? '停捲後自動操作貼文選單「沒興趣／隱藏貼文」，預設略過已追蹤與社團貼文。' :
     ig ? '停捲後自動操作貼文選單「沒興趣」，預設略過已追蹤帳號貼文與一般廣告。' :
     th ? '停捲後自動操作串文選單「不感興趣」，預設略過「追蹤中」與一般廣告。' :
-    '回到前景分頁後逐筆送出。今日已用 ' + spent + ' / ' + cfg.limit + ' 筆，播放頁回饋依 B 站回應為準。';
+    '停捲後透過 B 站首頁原生選單送出「内容不感兴趣」。今日已用 ' + spent + ' / ' + cfg.limit + ' 筆。';
   if(yt && status?.page && !account) $('state').textContent='目前僅本機隱藏。若要啟用回饋，請先登入並開啟右上角的 YouTube 帳戶選單，讓清流辨識頻道。';
   if(yt && diag?.changed) $('state').textContent='頻道資訊已變更，自動回饋已暫停。請重新整理 YouTube，再開啟帳戶選單確認頻道。';
   if (view === 'panel' || view === 'advanced') return;
@@ -270,7 +270,9 @@ function render() {
     entry.className = 'entry'; name.className = 'name'; meta.className = 'meta';
     name.textContent = name.title = row.displayTitle || row.title || '媒體貼文（無文字）';
     if (history) {
-      const state = {done:'回饋成功',undone:'已撤銷',unknown:'失敗或結果不明',pending:Date.now()-row.time>20000?'結果不明':'送出中'};
+      const doneLabel = site === 'bili' && row.method === 'native' ? '回饋成功（原生）' :
+        site === 'bili' && row.method === 'api' ? '回饋成功（備援）' : '回饋成功';
+      const state = {done:doneLabel,undone:'已撤銷',unknown:'失敗或結果不明',pending:Date.now()-row.time>20000?'結果不明':'送出中'};
       meta.textContent = [row.page === 'home' ? (fb||ig?'推薦貼文':th?'為你推薦':'首頁') : x?'貼文頁':fb||ig?'已追蹤貼文':th?'追蹤中':'播放頁',new Date(row.time).toLocaleDateString('zh-TW'),state[row.state],row.feedback || row.reason].filter(Boolean).join(' · ');
     } else {
       const seen = ledger.seen?.[account+'/'+row.id] > Date.now()-30*86400000;

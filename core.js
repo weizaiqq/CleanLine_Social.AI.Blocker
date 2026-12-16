@@ -31,12 +31,13 @@ const Qing = (() => {
   const keys = site => site === 'th' ? ['thConfig','thLedger'] : site === 'ig' ? ['igConfig','igLedger'] : site === 'fb' ? ['fbConfig','fbLedger'] : site === 'yt' ? ['ytConfig','ytLedger'] : site === 'x' ? ['xConfig','xLedger'] : ['config','ledger'];
   function configFor(site,value) {
     const preset = (site === 'fb' || site === 'ig' || site === 'th') ? {mode:'both',interval:8,limit:15,feedbackPlay:false} :
-      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {mode:'both',feedbackMode:'both',labelInterval:0.5};
+      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {mode:'both',feedbackMode:'both',labelInterval:0.5,feedbackPlay:false};
     return settings({...preset,...value,site});
   }
   const day = () => new Date().toLocaleDateString('sv-SE');
-  const normalize = text => text.normalize('NFKC').toLowerCase()
+  const cleanCase = text => (text || '').normalize('NFKC')
     .replace(/[\u200b-\u200f\ufeff]/g, '').replace(/\s+/g, ' ').trim();
+  const normalize = text => cleanCase(text).toLowerCase();
   const split = str => str.split(/[\n,，、]+/).map(normalize).filter(Boolean);
   // Latin boundaries keep words like "rain", "Minecraft" and "Thailand" out.
   const builtIn = [
@@ -45,9 +46,50 @@ const Qing = (() => {
     /(?<![a-z0-9])(?:sora|kling|runway|wan|llama|kimi|cursor)[ -]?(?:\d+|ai|模型|生成|出[圖图]|教[學学程])/i,
     /artificial intelligence|machine learning|deep learning|generative ai|large language model|智能生成|豆包(?:助手|聊天|[對对][話话])|即[夢梦](?:生成|生[圖图])|可[靈灵](?:生成|生[圖图])|(?:數位|数字|數字)人(?:主播|直播)|[語语]音克隆|[聲声]音[複复]刻/i
   ];
-  // Guard bare "AI" / "A.I." against AI-like usernames, handles, and nicknames (e.g. wEeizAi, wEeiz_Ai, wEeiz.Ai, @ai_chan, a.i.kawa).
-  const HANDLE_MENTION = /(?<![a-z0-9_])@[a-z0-9][a-z0-9_.-]{0,63}/gi;
-  const BARE_AI = /(?<![a-z0-9_@.-])a(?:[.·]i\.?| ?i)(?![a-z0-9_])(?![.-][a-z0-9_])/i;
+  // Guard bare "AI" / "A.I." against usernames/handles (wEeizAi, @ai_chan), French contractions (J'ai),
+  // non-English diacritic phrases (e.g. Vietnamese song "Ai đưa em về"), romaji/pinyin/character names,
+  // and Latin-script song/work titles inside 《...》 / 「...」 / 『...』 when written as Title-case "Ai".
+  const HANDLE_MENTION = /(?<![\p{Script=Latin}0-9_])@[\p{Script=Latin}0-9][\p{Script=Latin}0-9_.-]{0,63}/giu;
+  const BARE_AI_G = /(?<![\p{Script=Latin}0-9_@.-])a(?:[.·]i\.?| ?i)(?![\p{Script=Latin}0-9_])(?![.-][\p{Script=Latin}0-9_])/giu;
+  const LATIN_DIACRITIC = /[\u00C0-\u024F\u1E00-\u1EFF]/;
+  const CJK_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+  const AI_LATIN_TECH = /(?<![a-z])(?:art|artwork|artist|cover|tools?|agents?|songs?|videos?|music|gen|generated|generator|models?|prompts?|bots?|chat|code|coding|slop|voice|images?|photos?|draw(?:ing)?|paint(?:ing)?|anime|illust(?:ration)?|filter|workflow|assistant|powered|driven|assisted|based|made|created|girl|girls|character|studio|labs?|tech|app|news|software|vs)(?![a-z])/i;
+  const CJK_AI_CUE = /生成|繪圖|绘画|繪畫|作畫|作画|翻唱|作曲|編曲|编曲|配音|換臉|换脸|工具|模型|教程|教學|教学|實測|实测|寫真|写真|漫畫|漫画|動畫|动画|影片|視頻|视频|軟件|軟體|软件|創作|创作|驅動|驱动|輔助|辅助|智能|智慧|製作|制作|寫|写|做|畫|画|幫|帮|取代|時代|时代|入門|入门|革命|風口|风口/;
+  const NON_AI_PHRASE = /(?<![\p{Script=Latin}])(?:(?:kizuna|hoshino|otsuka|kayano|fairouz|hayasaka|haibara|enma|takahashi|furihata|nonaka|kakuma)\s+ai|ai\s+(?:hoshino|otsuka|kayano|fairouz|hayasaka|haibara|enma|takahashi|furihata|nonaka|kakuma|kotoba|no\s+uta|wo\s+komete|o\s+komete|se\s+eu|meu\s+deus|de\s+mim|piedi|confini|tempi|miei|suoi|loro|ragazzi)|ai[\s♡♥]+scream|(?:wo|zhen|ke|qin|xiang|bu)\s+ai(?:\s+ni)?|(?:koi|kimi|boku|ore|watashi)\s+(?:to|no)\s+ai|(?:grazie|fino|sino)\s+ai)(?![\p{Script=Latin}])/iu;
+  function isNonAiTitleQuote(src, start, end) {
+    if ((start > 0 && CJK_CHAR.test(src[start - 1])) || (end < src.length && CJK_CHAR.test(src[end]))) return false;
+    for (const [open, close] of [['《', '》'], ['「', '」'], ['『', '』']]) {
+      const o = src.lastIndexOf(open, start);
+      if (o < 0 || src.lastIndexOf(close, start) > o) continue;
+      const c = src.indexOf(close, end);
+      const inner = src.slice(o + 1, c >= 0 ? c : src.length);
+      if (inner.length > 80 || CJK_AI_CUE.test(inner) || AI_LATIN_TECH.test(inner)) continue;
+      const rest = src.slice(o + 1, start) + ' ' + src.slice(end, c >= 0 ? c : src.length);
+      if (/\p{Script=Latin}{2,}/u.test(rest)) return true;
+    }
+    return false;
+  }
+  function matchBareAi(rawTitle) {
+    const src = cleanCase(rawTitle).replace(HANDLE_MENTION, ' ');
+    BARE_AI_G.lastIndex = 0;
+    let m;
+    while ((m = BARE_AI_G.exec(src)) !== null) {
+      const tok = m[0], start = m.index, end = start + tok.length;
+      if (/\p{Script=Latin}['’]$/u.test(src.slice(Math.max(0, start - 4), start))) continue;
+      const explicitAi = tok === 'AI' || tok === 'A I' || /^a[.·]i\.?$/i.test(tok);
+      if (!explicitAi) {
+        const left = src.slice(0, start).match(/[\p{Script=Latin}0-9'’♡♥ -]{0,40}$/u)?.[0] || '';
+        const right = src.slice(end).match(/^[\p{Script=Latin}0-9'’♡♥ -]{0,40}/u)?.[0] || '';
+        const phrase = (left + tok + right).trim();
+        const hasAiCue = AI_LATIN_TECH.test(phrase);
+        if (!hasAiCue && LATIN_DIACRITIC.test(phrase)) continue;
+        if (!hasAiCue && NON_AI_PHRASE.test(phrase)) continue;
+        if (tok === 'Ai' && isNonAiTitleQuote(src, start, end)) continue;
+      }
+      return tok.toLowerCase();
+    }
+    return '';
+  }
   // Context-aware disambiguation for ambiguous AI brand names (e.g. Meta's "Muse" vs Muse木棉花 / Muse band / MuseScore).
   const MUSE_WORD = /(?<![a-z])muse(?![a-z])/i;
   const MUSE_GUARD = /木棉花|musescore|新番|動[畫画漫]|动[画漫]|番[劇剧]|[劇剧][場场]版|[樂乐][團团]|主唱|[專专][輯辑]|演唱[會会]|歌[詞词]|配[樂乐]|love\s*live|μ's/i;
@@ -68,8 +110,8 @@ const Qing = (() => {
         if (astra) return astra[0];
       }
       if (cfg.builtIn) {
-        const bareHit = s.replace(HANDLE_MENTION, ' ').match(BARE_AI);
-        if (bareHit) return bareHit[0];
+        const bareHit = matchBareAi(title);
+        if (bareHit) return bareHit;
         for (const re of builtIn) {
           const hit = s.match(re);
           if (hit) return hit[0];

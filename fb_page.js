@@ -129,7 +129,7 @@
     const batch = [];
     const seenInBatch = new Set();
     for (const line of text.split('\n')) {
-      const trimmed = line.trim();
+      const trimmed = line.trim().replace(/^for\s*\(\s*;\s*;\s*\)\s*;\s*/, '');
       if (!trimmed || trimmed[0] !== '{') continue;
       try {
         harvestObject(JSON.parse(trimmed), batch, seenInBatch);
@@ -166,10 +166,10 @@
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = function(...args) {
+      const promise = origFetch.apply(this, args);
       try {
         const req = args[0], init = args[1];
         const url = typeof req === 'string' ? req : req?.url || String(req || '');
-        const promise = origFetch.apply(this, args);
         if (GQL_RE.test(url)) {
           const bStr = bodyText(init?.body);
           if (isNegativeFeedbackBody(bStr)) {
@@ -178,42 +178,45 @@
             }).catch(() => {});
           } else {
             promise.then(res => {
-              if (!res || !res.ok) return;
+              if (!res || !res.ok || res.bodyUsed) return;
               res.clone().text().then(harvestText).catch(() => {});
             }).catch(() => {});
           }
         }
-        return promise;
-      } catch {
-        return origFetch.apply(this, args);
-      }
+      } catch {}
+      return promise;
     };
   }
 
   const origOpen = XMLHttpRequest.prototype.open;
   const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    this.__qlFbUrl = typeof url === 'string' ? url : String(url || '');
-    return origOpen.call(this, method, url, ...rest);
+  XMLHttpRequest.prototype.open = function(...args) {
+    try {
+      const url = args[1];
+      this.__qlFbUrl = typeof url === 'string' ? url : String(url || '');
+    } catch {}
+    return origOpen.apply(this, args);
   };
-  XMLHttpRequest.prototype.send = function(body, ...rest) {
-    if (this.__qlFbUrl && GQL_RE.test(this.__qlFbUrl)) {
-      const bStr = bodyText(body);
-      const isNeg = isNegativeFeedbackBody(bStr);
-      this.addEventListener('load', () => {
-        try {
-          if (this.status < 200 || this.status >= 300) return;
-          if (isNeg) {
-            window.postMessage({ channel: BRIDGE_ACK, ok: true, time: Date.now() }, location.origin);
-            return;
-          }
-          if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string') {
-            harvestText(this.responseText);
-          }
-        } catch {}
-      });
-    }
-    return origSend.call(this, body, ...rest);
+  XMLHttpRequest.prototype.send = function(...args) {
+    try {
+      if (this.__qlFbUrl && GQL_RE.test(this.__qlFbUrl)) {
+        const bStr = bodyText(args[0]);
+        const isNeg = isNegativeFeedbackBody(bStr);
+        this.addEventListener('load', () => {
+          try {
+            if (this.status < 200 || this.status >= 300) return;
+            if (isNeg) {
+              window.postMessage({ channel: BRIDGE_ACK, ok: true, time: Date.now() }, location.origin);
+              return;
+            }
+            if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string') {
+              harvestText(this.responseText);
+            }
+          } catch {}
+        }, { once: true });
+      }
+    } catch {}
+    return origSend.apply(this, args);
   };
 
   window.addEventListener('message', ev => {

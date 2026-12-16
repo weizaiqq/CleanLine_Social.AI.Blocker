@@ -28,11 +28,11 @@ $manifestNew = [regex]::Replace($manifestRaw, '("version"\s*:\s*)"[^"]+"', "`$1`
 # 2. Update README.md & 安裝與使用.md heading version
 $readmePath = Join-Path $root 'README.md'
 $readmeRaw = Get-Content -Raw -Encoding UTF8 $readmePath
-$readmeNew = [regex]::Replace($readmeRaw, '(?m)^(# 清流 Cleanline v)\d+\.\d+(?:\.\d+)?', "`$1$Version", 1)
+$readmeNew = [regex]::Replace($readmeRaw, '(?m)^(# 清流 Cleanline v)\d+\.\d+(?:\.\d+)?', "`${1}$Version", 1)
 
 $guidePath = Join-Path $root '安裝與使用.md'
 $guideRaw = Get-Content -Raw -Encoding UTF8 $guidePath
-$guideNew = [regex]::Replace($guideRaw, '(?m)^(# 清流 )\d+\.\d+(?:\.\d+)?', "`$1$Version", 1)
+$guideNew = [regex]::Replace($guideRaw, '(?m)^(# 清流 )\d+\.\d+(?:\.\d+)?', "`${1}$Version", 1)
 
 if ($DryRun) {
   Write-Host "[DryRun] Would bump version to $Version, commit '$commitMsg', tag '$tag', and push to origin."

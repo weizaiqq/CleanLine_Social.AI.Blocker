@@ -298,25 +298,26 @@
   const origFetch = window.fetch;
   if (typeof origFetch === 'function') {
     window.fetch = function(...args) {
+      let url = '';
       try {
         const req = args[0], init = args[1];
         if (req instanceof Request) captureHeaders(req.headers);
         if (init?.headers) captureHeaders(init.headers);
-        const url = typeof req === 'string' ? req : req?.url || String(req || '');
+        url = typeof req === 'string' ? req : req?.url || String(req || '');
         if (API_HOST_RE.test(url) || /\/i\/api\//i.test(url)) noteApiBase(url);
-        const promise = origFetch.apply(this, args);
+      } catch {}
+      const promise = origFetch.apply(this, args);
+      try {
         if (API_URL_RE.test(url)) {
           promise.then(res => {
-            if (!res || !res.ok) return;
+            if (!res || !res.ok || res.bodyUsed) return;
             res.clone().json().then(harvestTimeline).catch(() => {});
           }).catch(() => {});
         } else if (FEEDBACK_URL_RE.test(url)) {
           promise.then(res => { if (res?.ok) notifyDontLikeAck(url); }).catch(() => {});
         }
-        return promise;
-      } catch {
-        return origFetch.apply(this, args);
-      }
+      } catch {}
+      return promise;
     };
   }
 
@@ -324,32 +325,37 @@
   const origOpen = XMLHttpRequest.prototype.open;
   const origSetHeader = XMLHttpRequest.prototype.setRequestHeader;
   const origSend = XMLHttpRequest.prototype.send;
-  XMLHttpRequest.prototype.open = function(method, url, ...rest) {
-    this.__qlUrl = typeof url === 'string' ? url : String(url || '');
-    if (API_HOST_RE.test(this.__qlUrl) || /\/i\/api\//i.test(this.__qlUrl)) noteApiBase(this.__qlUrl);
-    return origOpen.call(this, method, url, ...rest);
+  XMLHttpRequest.prototype.open = function(...args) {
+    try {
+      const url = args[1];
+      this.__qlUrl = typeof url === 'string' ? url : String(url || '');
+      if (API_HOST_RE.test(this.__qlUrl) || /\/i\/api\//i.test(this.__qlUrl)) noteApiBase(this.__qlUrl);
+    } catch {}
+    return origOpen.apply(this, args);
   };
   XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
-    captureHeader(name, value);
+    try { captureHeader(name, value); } catch {}
     return origSetHeader.call(this, name, value);
   };
   XMLHttpRequest.prototype.send = function(...args) {
-    if (this.__qlUrl && (API_URL_RE.test(this.__qlUrl) || FEEDBACK_URL_RE.test(this.__qlUrl))) {
-      this.addEventListener('load', () => {
-        try {
-          if (this.status < 200 || this.status >= 300) return;
-          if (FEEDBACK_URL_RE.test(this.__qlUrl)) {
-            notifyDontLikeAck(this.__qlUrl);
-            return;
-          }
-          if (this.responseType === 'json' && this.response && typeof this.response === 'object') {
-            harvestTimeline(this.response);
-          } else if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string' && this.responseText[0] === '{') {
-            harvestTimeline(JSON.parse(this.responseText));
-          }
-        } catch {}
-      });
-    }
+    try {
+      if (this.__qlUrl && (API_URL_RE.test(this.__qlUrl) || FEEDBACK_URL_RE.test(this.__qlUrl))) {
+        this.addEventListener('load', () => {
+          try {
+            if (this.status < 200 || this.status >= 300) return;
+            if (FEEDBACK_URL_RE.test(this.__qlUrl)) {
+              notifyDontLikeAck(this.__qlUrl);
+              return;
+            }
+            if (this.responseType === 'json' && this.response && typeof this.response === 'object') {
+              harvestTimeline(this.response);
+            } else if ((!this.responseType || this.responseType === 'text') && typeof this.responseText === 'string' && this.responseText[0] === '{') {
+              harvestTimeline(JSON.parse(this.responseText));
+            }
+          } catch {}
+        }, { once: true });
+      }
+    } catch {}
     return origSend.apply(this, args);
   };
 

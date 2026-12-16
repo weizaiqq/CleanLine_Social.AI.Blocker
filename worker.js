@@ -237,6 +237,7 @@ async function processRequest(msg, sender, x, yt, fb, ig, th) {
         ledger.success = Math.max(0, success - 1);
     } else {
       entry.state = 'done';
+      if (result.method) entry.method = result.method;
       ledger.success++;
     }
   } else {

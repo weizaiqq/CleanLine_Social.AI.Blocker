@@ -14,10 +14,12 @@
   padding: 0 !important;
   margin: 0 !important;
 }
-/* Silently shield popup menus, Facebook Comet floating popover/spinner layers, and 2-step dialogs while Qingliu acts. */
+/* Silently shield popup menus, Facebook Comet floating popover/spinner layers, Bilibili dislike panel, and 2-step dialogs while Qingliu acts. */
 html[data-qingliu-quiet-menu] :is(
   [role="menu"],
   [data-testid="Dropdown"],
+  .bili-video-card__info--no-interest-panel,
+  .vui_popover:has(.bili-video-card__info--no-interest-panel),
   ytd-menu-popup-renderer,
   yt-sheet-view-model,
   yt-list-view-model[role="listbox"],
@@ -33,8 +35,8 @@ html[data-qingliu-fb-quiet] div:not([role="main"] *):not(main *):not([role="regi
   opacity: 0 !important;
   pointer-events: none !important;
 }
-/* Preserve a measurable row for X's virtualized timeline. */
-:is(article,[role="article"],[data-testid="tweet"])[data-qingliu-hidden] {
+/* Preserve a measurable row for virtualized timelines (X / FB / IG / Threads). */
+:is(article,[role="article"],[data-testid="tweet"],[data-pressable-container="true"])[data-qingliu-hidden] {
   display: block !important;
   visibility: hidden !important;
   pointer-events: none !important;

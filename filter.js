@@ -20,6 +20,18 @@
   const local = chrome.storage.local;
   let cfg, match, ledger = {}, cards = new Map(), hidden = new Set(), batchPool = new Map();
   let timer, scanTimer, scanDirty = false, sending = false, route = '', observer, lastScroll = 0, lastBadge = -1, lastScan = 0;
+  let lastBiliDislikeAck = 0, lastBiliCancelAck = 0;
+  const biliDisliked = new WeakSet(), biliDislikedById = new Map();
+  if (!adapter) {
+    window.addEventListener('message', ev => {
+      if (ev.source !== window || ev.origin !== location.origin) return;
+      const msg = ev.data;
+      if (msg?.channel === 'qingliu-bili-ack' && msg.ok) {
+        if (msg.kind === 'cancel') lastBiliCancelAck = msg.time || Date.now();
+        else lastBiliDislikeAck = msg.time || Date.now();
+      }
+    });
+  }
   const labels = new Map();
   const CACHE_KEY = 'qingliu_labels_v1_' + site;
   if (!adapter || yt) {
@@ -199,6 +211,13 @@
     const scopeActive = (fb || ig) ? (cfg.home || cfg.play) : cfg[area];
     if (cfg.enabled && area && (scopeActive || (activeFeedback && !cfg.onlyHidden))) {
       for (const el of document.querySelectorAll(CARD)) {
+        if (!adapter && biliDisliked.has(el) && el.querySelector('.bili-video-card__no-interest')) {
+          const wrapper = area === 'home' && (el.closest('.feed-card') || el.closest('.bili-feed-card'));
+          const box = wrapper && wrapper.querySelectorAll(CARD).length === 1 ? wrapper : el;
+          if (!box.hasAttribute(ATTR)) box.setAttribute(ATTR,'');
+          next.add(box);
+          continue;
+        }
         const data = adapter ? adapter.parse(el,area,match,cfg,activeFeedback,labelStore) : parse(el,area,activeFeedback);
         if (!data) continue;
         if (adapter && unavailable.has(data.id)) data.canSend = false;
@@ -318,7 +337,7 @@
     // Track 1: Single-item DOM feedback (only for cards currently mounted in DOM, with scroll-idle guard).
     const domItem = queue.find(row => !adapter || elements.has(row.id));
     if (!domItem) return;
-    if (adapter && !force) {
+    if ((adapter || domItem.page === 'home') && !force) {
       const sinceScroll = Date.now() - lastScroll;
       if (sinceScroll < 450) return schedule(480 - sinceScroll);
     }
@@ -331,6 +350,118 @@
     }
     if (response && !response.stop && !response.error) {
       schedule(Math.max(450, response.wait || (response.skip ? 900 : cfg.interval*1000+100)));
+    }
+  }
+  const biliWait = async (test, ms) => {
+    const end = Date.now() + ms;
+    do { const v = test(); if (v) return v; await new Promise(r => setTimeout(r, 35)); } while (Date.now() < end);
+  };
+  const BILI_DISLIKE_ITEM = /^(?:内容不感兴趣|內容不感興趣|不感兴趣|不感興趣)$/;
+  const BILI_BAD_ITEM = /UP主|屏蔽|封鎖|封禁|檢舉|举报/i;
+  const cleanBiliText = s => (s || '').normalize('NFKC').replace(/\s+/g, '').trim();
+  function fireHover(node, leave = false) {
+    if (!node) return;
+    const types = leave ? ['pointerout', 'mouseout', 'pointerleave', 'mouseleave'] : ['pointerover', 'mouseover', 'pointerenter', 'mouseenter'];
+    for (const type of types) {
+      const Ctor = type.startsWith('pointer') && typeof PointerEvent === 'function' ? PointerEvent : MouseEvent;
+      node.dispatchEvent(new Ctor(type, { bubbles: type.endsWith('over') || type.endsWith('out'), cancelable: true, view: window }));
+    }
+  }
+  const openBiliPanels = () => [...document.querySelectorAll('.bili-video-card__info--no-interest-panel')].filter(p => p.getClientRects().length);
+  async function biliNativeDislike(target, row, account) {
+    if (!target?.isConnected || target.querySelector('.bili-video-card__no-interest')) {
+      if (target?.querySelector('.bili-video-card__no-interest')) { biliDisliked.add(target); return {ok:true, method:'native'}; }
+      return null;
+    }
+    if (openBiliPanels().length ||
+        document.activeElement?.closest('input,textarea,[contenteditable="true"]')) return {skip:true};
+    const path = routeKey();
+    const wrap = target.querySelector('.bili-video-card__wrap') || target;
+    const hiddenHost = target.closest('[' + ATTR + ']');
+    let interrupted = false, clicked = false, acting = false, quiet = false, btn = null, panel = null;
+    const stop = ev => { if (ev.isTrusted) interrupted = true; };
+    const evs = ['pointerdown', 'keydown', 'wheel'];
+    const ready = () => !interrupted && !document.hidden && document.hasFocus() &&
+      routeKey() === path && login() === account && target.isConnected;
+    evs.forEach(e => window.addEventListener(e, stop, true));
+    try {
+      if (hiddenHost) {
+        acting = true;
+        hiddenHost.setAttribute('data-qingliu-acting', '');
+        void hiddenHost.offsetHeight;
+        await new Promise(r => setTimeout(r, 16));
+        if (!ready()) return {skip:true};
+      }
+      quiet = true;
+      document.documentElement.setAttribute('data-qingliu-quiet-menu', '');
+      // 2026 Bilibili Vue binds @mouseenter directly on .bili-video-card__wrap to mount the three-dot button,
+      // and binds @mouseenter on .bili-video-card__info--no-interest (hover popover, not click!) to open the panel.
+      fireHover(wrap, false);
+      if (wrap !== target) fireHover(target, false);
+      btn = await biliWait(() => {
+        const b = target.querySelector('.bili-video-card__info--no-interest');
+        return b && b.getClientRects().length ? b : null;
+      }, 700);
+      if (!ready()) return {skip:true};
+      if (!btn) return null; // Legacy/overseas card without hover menu -> fall back to API
+      fireHover(btn, false);
+      panel = await biliWait(() => {
+        const panels = openBiliPanels();
+        return panels.length === 1 && panels[0].querySelector('.bili-video-card__info--no-interest-panel--item') ? panels[0] : null;
+      }, 1200);
+      if (!ready()) return {skip:true};
+      if (!panel) return null;
+      const items = [...panel.querySelectorAll('.bili-video-card__info--no-interest-panel--item')].filter(n => {
+        const txt = cleanBiliText(n.textContent);
+        return BILI_DISLIKE_ITEM.test(txt) && !BILI_BAD_ITEM.test(txt);
+      });
+      if (items.length !== 1) return null;
+      const clickTime = Date.now();
+      clicked = true;
+      items[0].click();
+      const ok = await biliWait(() => (
+        lastBiliDislikeAck >= clickTime ||
+        Boolean(target.querySelector('.bili-video-card__no-interest'))
+      ), 3200);
+      if (ok) {
+        if (hiddenHost) biliDisliked.add(target);
+        biliDislikedById.set(row.id, target);
+        if (biliDislikedById.size > 100) biliDislikedById.delete(biliDislikedById.keys().next().value);
+        return {ok:true, method:'native'};
+      }
+      return {error:'B 站原生不感興趣未回傳確認，已暫停。'};
+    } finally {
+      evs.forEach(e => window.removeEventListener(e, stop, true));
+      if (btn?.isConnected) fireHover(btn, true);
+      fireHover(wrap, true);
+      if (wrap !== target) fireHover(target, true);
+      if (acting && hiddenHost) hiddenHost.removeAttribute('data-qingliu-acting');
+      if (quiet) document.documentElement.removeAttribute('data-qingliu-quiet-menu');
+    }
+  }
+  async function biliNativeUndo(target) {
+    if (!target?.isConnected) return null;
+    const revert = target.querySelector('.bili-video-card__no-interest .revert-btn');
+    if (!revert) return null;
+    const hiddenHost = target.closest('[' + ATTR + ']');
+    let acting = false;
+    try {
+      if (hiddenHost) {
+        acting = true;
+        hiddenHost.setAttribute('data-qingliu-acting', '');
+        void hiddenHost.offsetHeight;
+        await new Promise(r => setTimeout(r, 16));
+      }
+      const clickTime = Date.now();
+      biliDisliked.delete(target);
+      for (const [k, v] of biliDislikedById) if (v === target) biliDislikedById.delete(k);
+      revert.click();
+      const ok = await biliWait(() => (
+        lastBiliCancelAck >= clickTime || !target.querySelector('.bili-video-card__no-interest')
+      ), 2500);
+      return ok ? {ok:true} : null;
+    } finally {
+      if (acting && hiddenHost) hiddenHost.removeAttribute('data-qingliu-acting');
     }
   }
   async function post({account,row,undo}) {
@@ -359,6 +490,18 @@
       if (document.hidden || !document.hasFocus() || cfg.account !== account ||
           !current?.feedback || current.feedback !== row.feedback || current.mid !== row.mid || current.title !== row.title ||
           current.page !== row.page || current.declared !== row.declared) return {skip:true};
+      const target = elements.get(row.id);
+      // Prefer 2026 Bilibili's native home card menu so Bilibili sends WBI (w_rid/wts), x-bili-device-req-json, and Tianma telemetry!
+      if (row.page === 'home' && target) {
+        const nativeRes = await biliNativeDislike(target, row, account);
+        if (nativeRes) return nativeRes;
+      }
+    } else {
+      const target = biliDislikedById.get(row.id) || elements.get(row.id);
+      if (target) {
+        const nativeUndo = await biliNativeUndo(target);
+        if (nativeUndo) return nativeUndo;
+      }
     }
     const csrf = cookie('bili_jct');
     if (!csrf || login() !== account) return {error:'請重新登入 B 站'};
@@ -376,7 +519,7 @@
       });
       if (!res.ok) return {error:'HTTP ' + res.status};
       const data = await res.json();
-      if (data.code === 0 || data.code === '0') return {ok:true};
+      if (data.code === 0 || data.code === '0') return {ok:true, method:'api'};
       return {error:'B 站回應 ' + String(data.code ?? '格式不符').slice(0,12) + ' ' + String(data.message || '').slice(0,50)};
     } catch { return {error:'連線中斷或回應異常，結果未知'}; }
   }
