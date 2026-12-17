@@ -3,7 +3,9 @@ const Qing = (() => {
   const defaults = {
     enabled: true, home: true, play: true, builtIn: true, extra: '', except: '',
     account: '', limit: 100, allow: [], mode: 'title',
-    feedbackMode: 'title', onlyHidden: true, feedbackHome: true, feedbackPlay: true,
+    hideTitle: true, hideLabel: false, hideTag: false,
+    feedbackMode: 'title', fbTitle: true, fbLabel: false, fbTag: false, fbCustom: true, fbSame: false, fbAnd: false,
+    onlyHidden: true, feedbackHome: true, feedbackPlay: true,
     feedbackExcept: '', feedbackKeywords: '', interval: 8, labelInterval: 2,
     ytInspect: true, biliInspect: true, ytBatch: false, xBatch: false, fbAutoGroup: true, fbHideSurvey: true, fbAds: true,
     igHideSurvey: true, igAds: true, thHideSurvey: true, thAds: true, blockedSources: []
@@ -14,6 +16,41 @@ const Qing = (() => {
       interval:[1,2,3,5,8,15,30,60,120], labelInterval:[0.5,1,2,5,10,20]
     })) if (!values.includes(cfg[name])) cfg[name] = defaults[name];
     cfg.limit = Number.isInteger(cfg.limit) ? Math.max(1,Math.min(500,cfg.limit)) : 1;
+    const hasHideFlags = Boolean(value && (typeof value.hideTitle === 'boolean' || typeof value.hideLabel === 'boolean'));
+    if (hasHideFlags) {
+      cfg.hideTitle = typeof value.hideTitle === 'boolean' ? value.hideTitle : (cfg.mode !== 'label' && cfg.mode !== 'none');
+      cfg.hideLabel = typeof value.hideLabel === 'boolean' ? value.hideLabel : (cfg.mode !== 'title' && cfg.mode !== 'none');
+      cfg.mode = cfg.hideTitle && cfg.hideLabel ? 'both' : cfg.hideTitle ? 'title' : cfg.hideLabel ? 'label' : 'none';
+    } else {
+      cfg.hideTitle = cfg.mode !== 'label' && cfg.mode !== 'none';
+      cfg.hideLabel = cfg.mode !== 'title' && cfg.mode !== 'none';
+    }
+    cfg.hideTag = cfg.site === 'bili' ? (typeof value?.hideTag === 'boolean' ? value.hideTag : true) : false;
+    const hasFbFlags = Boolean(value && ['fbTitle','fbLabel','fbTag','fbCustom','fbSame','fbAnd'].some(k => typeof value[k] === 'boolean'));
+    if (hasFbFlags) {
+      cfg.fbSame = value.fbSame === true;
+      cfg.fbAnd = !cfg.fbSame && value.fbAnd === true;
+      cfg.fbTitle = cfg.fbSame ? cfg.hideTitle : (typeof value.fbTitle === 'boolean' ? value.fbTitle : !['label','custom'].includes(cfg.feedbackMode));
+      cfg.fbLabel = cfg.fbSame ? cfg.hideLabel : (typeof value.fbLabel === 'boolean' ? value.fbLabel : ['label','both','and'].includes(cfg.feedbackMode));
+      cfg.fbTag = cfg.site === 'bili' && (cfg.fbSame ? cfg.hideTag : (typeof value.fbTag === 'boolean' ? value.fbTag : ['both','and'].includes(cfg.feedbackMode)));
+      cfg.fbCustom = !cfg.fbSame && (typeof value.fbCustom === 'boolean' ? value.fbCustom : true);
+      if (cfg.fbAnd && !cfg.fbLabel) cfg.fbAnd = false;
+      if (cfg.fbSame) cfg.feedbackMode = 'same';
+      else if (cfg.fbAnd) cfg.feedbackMode = 'and';
+      else if (cfg.fbCustom && !cfg.fbTitle && !cfg.fbLabel && !cfg.fbTag) cfg.feedbackMode = 'custom';
+      else if (cfg.fbTitle && cfg.fbLabel && (cfg.site !== 'bili' || cfg.fbTag)) cfg.feedbackMode = 'both';
+      else if (cfg.fbLabel && !cfg.fbTitle && !cfg.fbTag) cfg.feedbackMode = 'label';
+      else if (cfg.fbTitle && !cfg.fbLabel && !cfg.fbTag) cfg.feedbackMode = 'title';
+      else cfg.feedbackMode = 'flags';
+    } else {
+      const fm = cfg.feedbackMode;
+      cfg.fbSame = fm === 'same';
+      cfg.fbAnd = fm === 'and';
+      cfg.fbCustom = fm !== 'same';
+      cfg.fbTitle = ['title','titleMode','both','and'].includes(fm) || (fm === 'same' && cfg.hideTitle);
+      cfg.fbLabel = ['label','both','and'].includes(fm) || (fm === 'same' && cfg.hideLabel);
+      cfg.fbTag = cfg.site === 'bili' && (['both','and'].includes(fm) || (fm === 'same' && cfg.hideTag));
+    }
     cfg.ytInspect = cfg.ytInspect !== false;
     cfg.biliInspect = cfg.biliInspect !== false;
     cfg.ytBatch = cfg.ytBatch === true;
@@ -31,7 +68,7 @@ const Qing = (() => {
   const keys = site => site === 'th' ? ['thConfig','thLedger'] : site === 'ig' ? ['igConfig','igLedger'] : site === 'fb' ? ['fbConfig','fbLedger'] : site === 'yt' ? ['ytConfig','ytLedger'] : site === 'x' ? ['xConfig','xLedger'] : ['config','ledger'];
   function configFor(site,value) {
     const preset = (site === 'fb' || site === 'ig' || site === 'th') ? {mode:'both',interval:8,limit:15,feedbackPlay:false} :
-      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {mode:'both',feedbackMode:'both',labelInterval:0.5,feedbackPlay:false};
+      (site === 'x' || site === 'yt') ? {mode:'both',interval:30,limit:10} : {mode:'both',feedbackMode:'both',labelInterval:0.5,feedbackPlay:false,hideTag:true};
     return settings({...preset,...value,site});
   }
   const day = () => new Date().toLocaleDateString('sv-SE');
@@ -96,11 +133,13 @@ const Qing = (() => {
   const MUSE_CONTEXT = /(?<![a-z])(?:meta|zuckerberg|secure\s*vm|workflow|agent|prompt|token|llm)(?![a-z])|祖克柏|扎克伯格|虛擬[機机]|虚拟[机機]|[權权]限|知[識识][庫库]|工作流|代理|助理|提示[詞词]|生[圖图]|出[圖图]|[對对]口型|唇形|模型|生成/i;
   function matcher(cfg) {
     const extra = split(cfg.extra), exclude = split(cfg.except);
+    const useTitle = typeof cfg.hideTitle === 'boolean' ? cfg.hideTitle : (cfg.mode !== 'label' && cfg.mode !== 'none');
+    const useLabel = typeof cfg.hideLabel === 'boolean' ? cfg.hideLabel : (cfg.mode !== 'title' && cfg.mode !== 'none');
     return (title, declared = false) => {
       const s = normalize(title);
       if (!s || exclude.some(x => s.includes(x))) return null;
-      if (cfg.mode !== 'title' && declared === true) return cfg.site === 'x' ? 'X AI 標註' : cfg.site === 'yt' ? 'YouTube AI 標註' : cfg.site === 'fb' ? 'Facebook AI 標註' : cfg.site === 'ig' ? 'Instagram AI 標註' : cfg.site === 'th' ? 'Threads AI 標註' : 'B 站標註：含 AI 生成內容';
-      if (cfg.mode === 'label') return '';
+      if (useLabel && declared === true) return cfg.site === 'x' ? 'X AI 標註' : cfg.site === 'yt' ? 'YouTube AI 標註' : cfg.site === 'fb' ? 'Facebook AI 標註' : cfg.site === 'ig' ? 'Instagram AI 標註' : cfg.site === 'th' ? 'Threads AI 標註' : 'B 站標註：含 AI 生成內容';
+      if (!useTitle) return '';
       const custom = extra.find(x => s.includes(x));
       if (custom) return custom;
       if (['x','yt','fb','ig','th'].includes(cfg.site) && cfg.builtIn) {
@@ -124,28 +163,46 @@ const Qing = (() => {
 
   // The content script and the service worker both evaluate the same rules.
   function policy(cfg) {
-    const titleMatch = matcher({...cfg,mode:'title'});
+    const titleMatch = matcher({...cfg,mode:'title',hideTitle:true,hideLabel:false,hideTag:false});
     const custom = split(cfg.feedbackKeywords);
     const except = split(cfg.feedbackExcept);
-    return (title,area,declared = false) => {
+    const useTitle = typeof cfg.hideTitle === 'boolean' ? cfg.hideTitle : (cfg.mode !== 'label' && cfg.mode !== 'none');
+    const useLabel = typeof cfg.hideLabel === 'boolean' ? cfg.hideLabel : (cfg.mode !== 'title' && cfg.mode !== 'none');
+    const useTag = cfg.site === 'bili' && cfg.hideTag !== false;
+    return (title,area,declared = false,tags = '') => {
       if (!cfg.enabled || !['home','play'].includes(area)) return null;
       const keyword = ['x','fb','ig','th'].includes(cfg.site) && !title && declared ? '' : titleMatch(title);
       if (keyword === null) return null;
+      let tagHit = '';
+      if (cfg.site === 'bili' && tags) {
+        const tm = titleMatch(tags);
+        if (tm === null) return null;
+        if (tm) tagHit = '標籤「' + tm + '」';
+      }
       const badge = declared === true ? (cfg.site === 'x' ? 'X AI 標註' : cfg.site==='yt' ? 'YouTube AI 標註' : cfg.site==='fb' ? 'Facebook AI 標註' : cfg.site==='ig' ? 'Instagram AI 標註' : cfg.site==='th' ? 'Threads AI 標註' : 'B 站 AI 標註') : '';
-      const text = normalize(title);
-      const reason = !cfg[area] ? '' : cfg.mode === 'both' ? keyword || badge :
-        cfg.mode === 'label' ? badge : keyword;
+      const text = normalize(title + (tags ? ' ' + tags : ''));
+      const reason = !cfg[area] ? '' : (
+        (useTitle ? keyword : '') ||
+        (useTag ? tagHit : '') ||
+        (useLabel ? badge : '')
+      );
       const scope = area === 'home' ? cfg.feedbackHome : cfg.feedbackPlay;
       let feedback = '';
       if (scope && (reason || !cfg.onlyHidden) && !except.some(s => text.includes(s))) {
-        switch (cfg.feedbackMode) {
-          case 'title': feedback = keyword; break;
-          case 'titleMode': feedback = cfg.mode === 'title' ? keyword : ''; break;
-          case 'label': feedback = badge; break;
-          case 'both': feedback = keyword || badge; break;
-          case 'and': feedback = keyword && badge ? keyword + ' ＋ ' + badge : ''; break;
-          case 'same': feedback = reason; break;
-          case 'custom': feedback = custom.find(s => text.includes(s)) || ''; break;
+        const customHit = custom.find(s => text.includes(s)) || '';
+        if (cfg.fbSame) {
+          feedback = reason;
+        } else if (cfg.feedbackMode === 'titleMode') {
+          feedback = (useTitle && !useLabel && !useTag) ? keyword : '';
+        } else if (cfg.fbAnd) {
+          const srcHit = (cfg.fbTitle ? keyword : '') || (cfg.fbTag ? tagHit : '') || (cfg.fbCustom ? customHit : '');
+          feedback = srcHit && badge ? srcHit + ' ＋ ' + badge : '';
+        } else {
+          feedback =
+            (cfg.fbTitle ? keyword : '') ||
+            (cfg.fbTag ? tagHit : '') ||
+            (cfg.fbLabel ? badge : '') ||
+            (cfg.fbCustom ? customHit : '');
         }
       }
       return {reason,feedback};
@@ -177,6 +234,22 @@ const Qing = (() => {
     if (!value || value.length > 80) return false;
     return /(?:(?:含有?|包含|由|使用|采用|採用|涉及|疑似|可能(?:含有?|由)?)(?:ai|aigc|人工智能|人工智慧)(?:辅助|輔助)?(?:生成|合成|制作|製作|创作|創作|技术|技術)|(?:ai|aigc|人工智能|人工智慧)(?:辅助|輔助)?(?:生成|合成)(?:合成)?(?:[内內]容|技[术術]|[视視][频頻]|影片|画面|畫面|音频|音頻|声音|聲音))/.test(value);
   }
+  function extractBiliTags(list) {
+    if (!Array.isArray(list)) return '';
+    const out = [], seen = new Set();
+    for (const t of list) {
+      if (!t || typeof t !== 'object') continue;
+      // Skip BGM/music tags (tag_type:'bgm' or non-empty music_id) so song titles never false-positive.
+      if (t.tag_type === 'bgm' || t.music_id) continue;
+      const name = cleanCase(t.tag_name || '');
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push(name);
+    }
+    return out.join(' | ').slice(0, 600);
+  }
   function readBiliView(json, id) {
     if (!json || json.code !== 0 || !json.data) return null;
     const data = json.data;
@@ -184,8 +257,21 @@ const Qing = (() => {
     const msg = data.argue_info?.argue_msg;
     return typeof msg === 'string' ? isDeclaration(msg) : false;
   }
+  function readBiliDetail(json, id) {
+    if (!json || json.code !== 0 || !json.data) return null;
+    const view = json.data.View || json.data;
+    if (!view || String(view.aid) !== id || (view.bvid && aid(view.bvid) !== id)) return null;
+    const msg = view.argue_info?.argue_msg;
+    const declared = typeof msg === 'string' ? isDeclaration(msg) : false;
+    const tags = Array.isArray(json.data.Tags) ? extractBiliTags(json.data.Tags) : null;
+    return { declared, tags };
+  }
+  function readBiliTags(json) {
+    if (!json || json.code !== 0 || !Array.isArray(json.data)) return null;
+    return extractBiliTags(json.data);
+  }
   // Never execute page scripts or search the whole HTML for the disclosure.
-  function readDeclaration(html, id) {
+  function readBiliHtmlMeta(html, id) {
     if (typeof html !== 'string' || !id) return null;
     const part = /<script\b[^>]*>\s*window\.__INITIAL_STATE__\s*=\s*(\{[\s\S]*?)\s*(?:;\s*\(function\s*\(|;?\s*<\/script>)/i.exec(html);
     let raw = part?.[1] || '';
@@ -195,11 +281,18 @@ const Qing = (() => {
     }
     if (!raw) return null;
     try {
-      const data = JSON.parse(raw).videoData;
+      const state = JSON.parse(raw);
+      const data = state.videoData;
       if (!data || String(data.aid) !== id || (data.bvid && aid(data.bvid) !== id)) return null;
       const msg = data.argue_info?.argue_msg;
-      return typeof msg === 'string' ? isDeclaration(msg) : false;
+      const declared = typeof msg === 'string' ? isDeclaration(msg) : false;
+      const tags = Array.isArray(state.tags) ? extractBiliTags(state.tags) : null;
+      return { declared, tags };
     } catch { return null; }
+  }
+  function readDeclaration(html, id) {
+    const m = readBiliHtmlMeta(html, id);
+    return m ? m.declared : null;
   }
   function extractJsonObject(str, start) {
     let depth = 0, inStr = false, esc = false;
@@ -277,6 +370,6 @@ const Qing = (() => {
     }
     return 0;
   }
-  return { settings, keys, configFor, day, matcher, policy, aid, path, video, readBiliView, readDeclaration, readYtDeclaration, isDeclaration, compareVersions };
+  return { settings, keys, configFor, day, matcher, policy, aid, path, video, readBiliView, readBiliDetail, readBiliTags, readBiliHtmlMeta, extractBiliTags, readDeclaration, readYtDeclaration, isDeclaration, compareVersions };
 })();
 

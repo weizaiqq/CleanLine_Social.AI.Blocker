@@ -45,16 +45,22 @@
         <label><input type="checkbox" id="play">播放頁推薦</label>
       </div>
       <div class="line limits">
-        <label for="mode">隱藏條件</label>
-        <select id="mode">
-          <option value="title">只看標題</option>
-          <option value="both">標題或 B 站 AI 標註</option>
-          <option value="label">只看 B 站 AI 標註</option>
-        </select>
+        <label id="modeLabel">隱藏條件</label>
+        <div class="multi" id="modePicker">
+          <button type="button" id="modeBtn" class="multi-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="modeLabel modeBtn">
+            <span id="modeSummary"></span>
+            <span class="caret" aria-hidden="true"></span>
+          </button>
+          <div id="modeMenu" class="multi-menu" role="group" aria-labelledby="modeLabel" hidden>
+            <label class="multi-opt"><input type="checkbox" id="hideTitle" class="circle-check"><span id="optTitleText">標題</span></label>
+            <label class="multi-opt"><input type="checkbox" id="hideLabel" class="circle-check"><span id="optLabelText">B 站 AI 標註</span></label>
+            <label class="multi-opt" id="optTagRow"><input type="checkbox" id="hideTag" class="circle-check"><span>標籤／話題 Tag</span></label>
+          </div>
+        </div>
       </div>
       <p id="ytHint" hidden>支援標題、卡片標註與背景匿名查驗影片頁「變造或合成的內容」宣告（不寫入觀看紀錄）。</p>
       <div id="biliInspectRow" hidden>
-        <label class="check"><input type="checkbox" id="biliInspect">背景查驗推薦影片「含 AI 生成內容／作者聲明」標註</label>
+        <label class="check"><input type="checkbox" id="biliInspect">背景查驗推薦影片 AI 標註與標籤／話題</label>
       </div>
       <div id="ytInspectRow" hidden>
         <label class="check"><input type="checkbox" id="ytInspect">背景查驗影片「變造或合成的內容」標註</label>
@@ -80,16 +86,22 @@
         <label class="check"><input type="checkbox" id="silentBatch">靜默批次回饋（快速連滑直接送出，不彈選單）</label>
       </div>
       <div class="line limits">
-        <label for="feedbackMode">回饋條件</label>
-        <select id="feedbackMode">
-          <option value="title">只回饋標題命中</option>
-          <option value="titleMode">僅在只看標題模式啟用</option>
-          <option value="label">只回饋 B 站 AI 標註</option>
-          <option value="both">標題或 B 站 AI 標註</option>
-          <option value="and">標題與標註都命中</option>
-          <option value="same">跟隨本機隱藏</option>
-          <option value="custom">自訂回饋關鍵字</option>
-        </select>
+        <label id="fbModeLabel">回饋條件</label>
+        <div class="multi" id="fbModePicker">
+          <button type="button" id="fbModeBtn" class="multi-btn" aria-haspopup="true" aria-expanded="false" aria-labelledby="fbModeLabel fbModeBtn">
+            <span id="fbModeSummary"></span>
+            <span class="caret" aria-hidden="true"></span>
+          </button>
+          <div id="fbModeMenu" class="multi-menu up" role="group" aria-labelledby="fbModeLabel" hidden>
+            <label class="multi-opt"><input type="checkbox" id="fbTitle" class="circle-check"><span id="fbOptTitleText">標題</span></label>
+            <label class="multi-opt"><input type="checkbox" id="fbLabel" class="circle-check"><span id="fbOptLabelText">B 站 AI 標註</span></label>
+            <label class="multi-opt" id="fbOptTagRow"><input type="checkbox" id="fbTag" class="circle-check"><span>標籤／話題 Tag</span></label>
+            <label class="multi-opt"><input type="checkbox" id="fbCustom" class="circle-check"><span>自訂回饋關鍵字</span></label>
+            <div class="multi-sep" role="separator"></div>
+            <label class="multi-opt"><input type="checkbox" id="fbSame" class="circle-check"><span>跟隨本機隱藏</span></label>
+            <label class="multi-opt"><input type="checkbox" id="fbAnd" class="circle-check"><span>須同時命中標註</span></label>
+          </div>
+        </div>
       </div>
       <p id="explain"></p>
       <p id="state"></p>
@@ -134,7 +146,7 @@
         <label for="except">全域例外 · 不隱藏也不回饋</label>
         <textarea id="except" rows="2" maxlength="3000" placeholder="例如　AI 安全、遊戲 AI"></textarea>
         <label for="feedbackKeywords">自訂回饋關鍵字</label>
-        <p>只有回饋條件選用「自訂回饋關鍵字」時生效。清單留空就不送出。</p>
+        <p>回饋條件勾選「自訂回饋關鍵字」時生效（預設開啟），留空則略過。</p>
         <textarea id="feedbackKeywords" rows="2" maxlength="3000" placeholder="例如　AI 翻唱、AI繪圖"></textarea>
         <label for="feedbackExcept">回饋例外 · 仍可隱藏</label>
         <textarea id="feedbackExcept" rows="2" maxlength="3000" placeholder="例如　教學、評測"></textarea>

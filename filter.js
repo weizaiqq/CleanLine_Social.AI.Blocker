@@ -33,14 +33,22 @@
     });
   }
   const labels = new Map();
+  const biliTags = new Map();
   const CACHE_KEY = 'qingliu_labels_v1_' + site;
+  const TAG_CACHE_KEY = 'qingliu_tags_v1_bili';
   if (!adapter || yt) {
     try {
       const cached = JSON.parse(sessionStorage.getItem(CACHE_KEY) || '{}');
       for (const [k, v] of Object.entries(cached)) if (typeof v === 'boolean') labels.set(k, v);
     } catch {}
   }
-  let candidates = [], reading = false, nextRead = 0, blockedUntil = 0, apiBypassUntil = 0, misses = 0, cacheTimer = 0;
+  if (!adapter) {
+    try {
+      const cachedTags = JSON.parse(sessionStorage.getItem(TAG_CACHE_KEY) || '{}');
+      for (const [k, v] of Object.entries(cachedTags)) if (typeof v === 'string') biliTags.set(k, v);
+    } catch {}
+  }
+  let candidates = [], reading = false, nextRead = 0, blockedUntil = 0, apiBypassUntil = 0, misses = 0, cacheTimer = 0, tagCacheTimer = 0;
   function saveLabel(id, val) {
     labels.set(id, val);
     if (labels.size > 2500) labels.delete(labels.keys().next().value);
@@ -60,20 +68,54 @@
       } catch {}
     }, 600);
   }
+  function saveTags(id, val) {
+    biliTags.set(id, val);
+    if (biliTags.size > 2000) biliTags.delete(biliTags.keys().next().value);
+    if (typeof val !== 'string' || adapter) return;
+    if (tagCacheTimer) return;
+    tagCacheTimer = setTimeout(() => {
+      tagCacheTimer = 0;
+      try {
+        const obj = {};
+        let n = 0;
+        for (const [k, v] of [...biliTags.entries()].reverse()) {
+          if (typeof v !== 'string') continue;
+          obj[k] = v;
+          if (++n >= 800) break;
+        }
+        sessionStorage.setItem(TAG_CACHE_KEY, JSON.stringify(obj));
+      } catch {}
+    }, 600);
+  }
   const labelStore = yt ? {
     get: id => labels.get(id),
     set: (id, val) => { saveLabel(id, val); },
-    queue: (el, id) => { candidates.push({el, id}); }
+    queue: (el, id) => { candidates.push({el, id, wantLabel:true, wantTag:false}); }
   } : null;
   function inspectStatus() {
-    const ids = new Set(candidates.map(item => item.id));
-    let checked = 0, unknown = 0, hits = 0;
-    for (const id of ids) {
-      const v = labels.get(id);
-      if (v === null) unknown++;
-      else if (labels.has(id)) { checked++; if (v === true) hits++; }
+    const byId = new Map();
+    for (const item of candidates) {
+      const prev = byId.get(item.id) || { wantLabel:false, wantTag:false };
+      byId.set(item.id, { wantLabel: prev.wantLabel || item.wantLabel !== false, wantTag: prev.wantTag || Boolean(item.wantTag) });
     }
-    return {checked, unknown, hits, total:ids.size, blocked:Date.now() < blockedUntil};
+    let checked = 0, unknown = 0, hits = 0, tagHits = 0;
+    for (const [id, need] of byId) {
+      const lblDone = !need.wantLabel || labels.has(id);
+      const tagDone = !need.wantTag || biliTags.has(id);
+      if (!lblDone || !tagDone) continue;
+      const lblVal = labels.get(id);
+      const tagVal = biliTags.get(id);
+      const lblHit = lblVal === true;
+      const tagHit = Boolean(cards.get(id)?.reason?.startsWith('標籤「'));
+      if (!lblHit && !tagHit && ((need.wantLabel && lblVal === null) || (need.wantTag && tagVal === null))) {
+        unknown++;
+      } else {
+        checked++;
+        if (lblHit) hits++;
+        if (tagHit) tagHits++;
+      }
+    }
+    return {checked, unknown, hits, tagHits, total:byId.size, blocked:Date.now() < blockedUntil};
   }
   async function inspectNext() {
     if (!chrome.runtime.id || reading || !cfg.enabled || !candidates.length ||
@@ -81,7 +123,9 @@
         Date.now() < Math.max(nextRead,blockedUntil)) return;
     let chosen, nearest = Infinity;
     for (const item of candidates) {
-      if (labels.has(item.id) || !item.el.isConnected) continue;
+      const needLbl = item.wantLabel !== false && !labels.has(item.id);
+      const needTag = !adapter && Boolean(item.wantTag) && !biliTags.has(item.id);
+      if ((!needLbl && !needTag) || !item.el.isConnected) continue;
       if (yt ? QingYT.cardId(item.el) !== item.id : Qing.video(item.link) !== item.id) continue;
       // Title matches can already be hidden when a feedback rule needs the badge.
       if (item.el.closest('[' + ATTR + ']')) {
@@ -95,6 +139,8 @@
     }
     if (!chosen) return;
     const {id, link} = chosen;
+    const fetchLabel = chosen.wantLabel !== false && !labels.has(id);
+    const fetchTag = !adapter && Boolean(chosen.wantTag) && !biliTags.has(id);
     let url = '', token = '';
     if (yt) {
       url = 'https://www.youtube.com/watch?v=' + id;
@@ -104,14 +150,14 @@
       url = 'https://www.bilibili.com/video/' + token + '/';
     }
     reading = true;
-    let result = null;
+    let lblResult = null, tagResult = null;
     try {
       if (!yt && Date.now() >= apiBypassUntil) {
-        // Fast path: Bilibili's read-only view metadata JSON (~2KB, no view/history write).
-        // Must include same-site browser buvid3 cookie + origin referrer to avoid HTTP 412 WAF blocks.
-        const apiUrl = /^BV1/i.test(token)
-          ? 'https://api.bilibili.com/x/web-interface/view?bvid=' + encodeURIComponent(token)
-          : 'https://api.bilibili.com/x/web-interface/view?aid=' + encodeURIComponent(id);
+        const q = /^BV1/i.test(token) ? 'bvid=' + encodeURIComponent(token) : 'aid=' + encodeURIComponent(id);
+        // Pick the lightest read-only Bilibili endpoint:
+        // both label+tags -> view/detail (1 single request), label-only -> view, tags-only -> view/detail/tag (<1KB).
+        const ep = (fetchLabel && fetchTag) ? 'view/detail' : fetchTag ? 'view/detail/tag' : 'view';
+        const apiUrl = 'https://api.bilibili.com/x/web-interface/' + ep + '?' + q;
         try {
           const apiRes = await fetch(apiUrl, {
             credentials:'include', referrerPolicy:'strict-origin-when-cross-origin', mode:'cors',
@@ -121,13 +167,21 @@
           else if (apiRes.ok) {
             const json = await apiRes.json();
             if (json?.code === -412 || json?.code === -799) blockedUntil = Date.now() + 300000;
-            else result = Qing.readBiliView(json, id);
+            else if (ep === 'view/detail') {
+              const det = Qing.readBiliDetail(json, id);
+              if (det) { lblResult = det.declared; tagResult = det.tags; }
+            } else if (ep === 'view/detail/tag') {
+              tagResult = Qing.readBiliTags(json);
+            } else {
+              lblResult = Qing.readBiliView(json, id);
+            }
           }
         } catch {
           apiBypassUntil = Date.now() + 300000;
         }
       }
-      if (result === null && Date.now() >= blockedUntil) {
+      const stillMissing = (fetchLabel && lblResult === null) || (fetchTag && tagResult === null);
+      if (stillMissing && Date.now() >= blockedUntil) {
         // Anonymous public HTML fallback. No player, scripts or watch report.
         const res = await fetch(url, {
           credentials:'omit', referrerPolicy:'no-referrer', mode:'same-origin',
@@ -136,13 +190,24 @@
         if ([403,412,429].includes(res.status)) blockedUntil = Date.now() + 300000;
         if (res.ok) {
           const html = await res.text();
-          result = yt ? Qing.readYtDeclaration(html,id) : Qing.readDeclaration(html,id);
+          if (yt) {
+            lblResult = Qing.readYtDeclaration(html, id);
+          } else {
+            const meta = Qing.readBiliHtmlMeta(html, id);
+            if (meta) {
+              if (lblResult === null) lblResult = meta.declared;
+              if (tagResult === null && typeof meta.tags === 'string') tagResult = meta.tags;
+            }
+          }
         }
       }
     } catch {}
     finally {
-      saveLabel(id,result);
-      misses = result === null ? misses+1 : 0;
+      if (fetchLabel || typeof lblResult === 'boolean') saveLabel(id, lblResult);
+      if (fetchTag || typeof tagResult === 'string') saveTags(id, tagResult);
+      const anyMiss = (fetchLabel && lblResult === null) && (!fetchTag || tagResult === null) ||
+        (!fetchLabel && fetchTag && tagResult === null);
+      misses = anyMiss ? misses+1 : 0;
       if (misses >= 3) { blockedUntil = Date.now()+300000; misses = 0; }
       nextRead = Date.now()+cfg.labelInterval*1000;
       reading = false;
@@ -169,24 +234,32 @@
     const t = el.querySelector(TITLE);
     const title = (t?.getAttribute('title') || t?.textContent || '').trim();
     if (!title) return;
-    const base = match(title,area,false);
+    const base = match(title,area,false,'');
     if (!base) return;
-    const withLabel = match(title,area,true);
-    const needsLabel = (!base.reason && withLabel.reason) ||
-      (activeFeedback && !base.feedback && withLabel.feedback);
-    if (!base.reason && !(activeFeedback && base.feedback) && !needsLabel) return;
+    const withLabel = match(title,area,true,'');
+    const wantLabel = Boolean((!base.reason && withLabel?.reason) ||
+      (activeFeedback && !base.feedback && withLabel?.feedback));
+    const fbWantsTag = cfg.fbSame ? cfg.hideTag : Boolean(cfg.fbTag || (cfg.fbCustom && cfg.feedbackKeywords.trim()));
+    const wantTag = Boolean(
+      (cfg.hideTag && cfg[area] && !base.reason) ||
+      (activeFeedback && !base.feedback && fbWantsTag)
+    );
+    if (!base.reason && !(activeFeedback && base.feedback) && !wantLabel && !wantTag) return;
     const link = t.closest('a[href]') || t.querySelector('a[href]') || el.querySelector('a[href*="/video/"]');
     const id = Qing.video(link);
     if (!id || cfg.allow.includes(id) || (area === 'play' && id === Qing.video(location))) return;
     let declared = false;
-    if (needsLabel) {
+    if (wantLabel) {
       for (const badge of el.querySelectorAll('.video-argue .argue-text,.argue-text,.bili-video-card__info--argue,.bili-video-card__info--icon-text')) {
         if (Qing.isDeclaration(badge.textContent)) { saveLabel(id,true); break; }
       }
-      candidates.push({el,link,id});
       declared = labels.get(id) === true;
     }
-    const {reason,feedback} = declared ? withLabel : base;
+    const tags = wantTag && typeof biliTags.get(id) === 'string' ? biliTags.get(id) : '';
+    if (wantLabel || wantTag) candidates.push({el,link,id,wantLabel,wantTag});
+    const resolved = (declared || tags) ? match(title,area,declared,tags) : base;
+    if (!resolved) return;
+    const {reason,feedback} = resolved;
     if (!reason && !(activeFeedback && feedback)) return;
     const user = el.querySelector('a[href*="space.bilibili.com/"]');
     const mid = user?.origin === 'https://space.bilibili.com' ?
@@ -194,7 +267,7 @@
     const params = new URLSearchParams(link.search);
     const track = params.get('trackid') || params.get('track_id') || '';
     const overseas = !!el.closest('.recommended-container_overseas') || /^\/(?:zh-|en\/)/i.test(link.pathname);
-    return {id, mid, title, reason, feedback, declared, page:area, overseas, track:track.slice(0,180)};
+    return {id, mid, title, tags, reason, feedback, declared, page:area, overseas, track:track.slice(0,180)};
   }
   function scan() {
     lastScan = Date.now();
@@ -489,6 +562,7 @@
       const current = cards.get(row.id);
       if (document.hidden || !document.hasFocus() || cfg.account !== account ||
           !current?.feedback || current.feedback !== row.feedback || current.mid !== row.mid || current.title !== row.title ||
+          (current.tags || '') !== (row.tags || '') ||
           current.page !== row.page || current.declared !== row.declared) return {skip:true};
       const target = elements.get(row.id);
       // Prefer 2026 Bilibili's native home card menu so Bilibili sends WBI (w_rid/wts), x-bili-device-req-json, and Tianma telemetry!

@@ -3,7 +3,8 @@ const $ = id => document.getElementById(id);
 const local = chrome.storage.local;
 const toggles = ['enabled','home','play','feedbackHome','feedbackPlay','onlyHidden','biliInspect','ytInspect','fbAutoGroup','fbHideSurvey','fbAds','igHideSurvey','igAds','thHideSurvey','thAds'];
 const numbers = ['limit','interval','labelInterval'];
-const modes = ['mode','feedbackMode'];
+const hideFlags = ['hideTitle','hideLabel','hideTag'];
+const fbFlags = ['fbTitle','fbLabel','fbTag','fbCustom','fbSame','fbAnd'];
 const terms = ['extra','except','feedbackKeywords','feedbackExcept'];
 let tab, cfg, ledger, status, view = 'panel', refreshTimer, toastTimer;
 let site, revision=0, pendingAccount='';
@@ -23,7 +24,7 @@ function writeFastCache(patch) {
     localStorage.setItem(FAST_CACHE_KEY, JSON.stringify({ ...prev, ...patch }));
   } catch {}
 }
-const currentVersion = () => chrome.runtime.getManifest?.().version || '1.0.2';
+const currentVersion = () => chrome.runtime.getManifest?.().version || '1.0.4';
 function safeReleaseUrl(url) {
   try {
     const u = new URL(url);
@@ -116,14 +117,25 @@ function ensureLabels() {
     }
   }
 }
+function setPickerMenu(menuId, btnId, open) {
+  $(menuId).hidden = !open;
+  $(btnId).setAttribute('aria-expanded', String(open));
+}
+function closePickers() {
+  setPickerMenu('modeMenu', 'modeBtn', false);
+  setPickerMenu('fbModeMenu', 'fbModeBtn', false);
+}
 function setSite(value) {
   site=value;
   document.documentElement.dataset.site=site;
+  closePickers();
   for (const btn of document.querySelectorAll('nav button')) btn.setAttribute('aria-pressed',String(btn.dataset.site===site));
   if (site!=='bili' || labelsReady) {
     ensureLabels();
     for (const [node,original] of labels) node.data=wording(original);
   }
+  $('optTagRow').hidden=site!=='bili';
+  $('fbOptTagRow').hidden=site!=='bili';
   $('labelFrequency').hidden=site==='x' || site==='fb' || site==='ig' || site==='th';
   $('biliInspectRow').hidden=site!=='bili';
   $('ytHint').hidden=site!=='yt';
@@ -164,39 +176,81 @@ function render() {
   $('silentBatch').checked = yt ? Boolean(cfg.ytBatch) : x ? Boolean(cfg.xBatch) : false;
   $('master').textContent = cfg.enabled ? '過濾中' : '已暫停';
   $('auto').checked = Boolean(cfg.account);
-  for (const name of [...numbers,...modes]) {
+  $('hideTitle').checked = Boolean(cfg.hideTitle);
+  $('hideLabel').checked = Boolean(cfg.hideLabel);
+  $('hideTag').checked = site === 'bili' && Boolean(cfg.hideTag);
+  const titleLabel = site === 'bili' || site === 'yt' ? '標題' : '貼文文字';
+  const picked = [];
+  if (cfg.hideTitle) picked.push(titleLabel);
+  if (cfg.hideLabel) picked.push('AI 標註');
+  if (site === 'bili' && cfg.hideTag) picked.push('標籤話題');
+  $('modeSummary').textContent = !picked.length ? '未選擇' : picked.length === 1 ? '只看' + picked[0] : picked.join('、');
+
+  $('fbTitle').checked = Boolean(cfg.fbSame ? cfg.hideTitle : cfg.fbTitle);
+  $('fbLabel').checked = Boolean(cfg.fbSame ? cfg.hideLabel : cfg.fbLabel);
+  $('fbTag').checked = site === 'bili' && Boolean(cfg.fbSame ? cfg.hideTag : cfg.fbTag);
+  $('fbCustom').checked = !cfg.fbSame && Boolean(cfg.fbCustom);
+  $('fbSame').checked = Boolean(cfg.fbSame);
+  $('fbAnd').checked = Boolean(cfg.fbAnd);
+  const fbPicked = [];
+  if (cfg.fbTitle) fbPicked.push(titleLabel);
+  if (cfg.fbLabel) fbPicked.push('AI 標註');
+  if (site === 'bili' && cfg.fbTag) fbPicked.push('標籤話題');
+  if (cfg.fbCustom) fbPicked.push('自訂關鍵字');
+  if (cfg.fbSame) {
+    $('fbModeSummary').textContent = '跟隨本機隱藏';
+  } else if (cfg.fbAnd) {
+    const left = fbPicked.filter(x => x !== 'AI 標註');
+    $('fbModeSummary').textContent = (left.length ? left.join('／') : titleLabel) + '＋AI 標註';
+  } else if (!fbPicked.length) {
+    $('fbModeSummary').textContent = '未選擇';
+  } else if (fbPicked.length === 1) {
+    $('fbModeSummary').textContent = '只回饋' + fbPicked[0];
+  } else {
+    const short = fbPicked.map(s => fbPicked.length >= 4 ? (s === '標籤話題' ? '標籤' : s === '自訂關鍵字' ? '自訂' : s === 'AI 標註' ? '標註' : s) : s);
+    $('fbModeSummary').textContent = short.join('、');
+  }
+
+  for (const name of numbers) {
     if (name !== 'limit' || document.activeElement !== $('limit')) $(name).value = String(cfg[name]);
   }
-  const restricted = cfg.onlyHidden || cfg.feedbackMode === 'same';
+  const restricted = cfg.onlyHidden || cfg.fbSame;
   const available = (cfg.feedbackHome && (!restricted || cfg.home)) || (cfg.feedbackPlay && (!restricted || cfg.play));
-  const explanation = {
-    title:'只送出標題命中的影片。單靠 AI 標註命中時不送出。',
-    titleMode:cfg.mode === 'title' ? '切換到其他隱藏條件時，自動回饋會暫停。' : '目前停送。隱藏條件改為「只看標題」後才會送出。',
-    label:'只有確認 B 站 AI 標註的影片才會送出。',
-    both:'標題或 B 站 AI 標註符合其中一項即可。',
-    and:'標題命中且確認 B 站 AI 標註後才會送出。',
-    same:'回饋條件會隨本機隱藏條件變更。',
-    custom:cfg.feedbackKeywords.trim() ? '只送出命中自訂回饋關鍵字的影片。' : '目前停送。請至進階設定填寫自訂回饋關鍵字。'
-  };
+  const hasCustomKw = Boolean(cfg.feedbackKeywords.trim());
+  let expText = '';
+  if (cfg.fbSame) {
+    expText = '回饋條件會隨本機隱藏條件變更。';
+  } else if (cfg.fbAnd) {
+    expText = '須同時命中勾選來源與 B 站 AI 標註才會送出。';
+  } else if (!fbPicked.length) {
+    expText = '目前停送。請至少勾選一項回饋條件。';
+  } else if (fbPicked.length === 1 && cfg.fbCustom) {
+    expText = hasCustomKw ? '只送出命中自訂回饋關鍵字的影片。' : '目前停送。請至進階設定填寫自訂回饋關鍵字。';
+  } else {
+    const desc = fbPicked.filter(x => x !== '自訂關鍵字' || hasCustomKw);
+    expText = desc.length ? '符合「' + desc.join('／') + '」任一項即送出回饋。' : '目前停送。請至進階設定填寫自訂回饋關鍵字。';
+  }
   $('explain').textContent = !available ? '目前無可回饋的頁面，請檢查進階設定的回饋範圍。' :
-    wording(explanation[cfg.feedbackMode] + (restricted ? '' : ' 未隱藏的影片也可能送出。'));
+    wording(expText + (restricted ? '' : ' 未隱藏的影片也可能送出。'));
   $('scopeNote').textContent = cfg.onlyHidden ? '須同時符合隱藏條件與回饋條件。' :
-    cfg.feedbackMode === 'same' ? '「跟隨本機隱藏」仍只會回饋已隱藏的影片。' :
+    cfg.fbSame ? '「跟隨本機隱藏」仍只會回饋已隱藏的影片。' :
     '回饋將獨立運作，畫面上仍顯示的影片也可能送出。全域例外與保留名單仍有效。';
   $('scopeNote').classList.toggle('warn', !restricted);
   $('scopeNote').textContent=wording($('scopeNote').textContent);
   const info = status?.labels;
-  const reads = cfg.mode !== 'title' || (running && ['label','and','both'].includes(cfg.feedbackMode));
+  const reads = cfg.hideLabel || cfg.hideTag || (running && (cfg.fbLabel || cfg.fbTag || (cfg.fbCustom && hasCustomKw)));
   $('labelStatus').textContent = x ? '只讀取貼文文字及頁面顯示的 AI 標註，略過一般回覆。' :
-    !reads ? '選用 AI 標註時，會自動查驗推薦影片的 B 站 AI 宣告（含 AI 生成／可能含 AI／作者聲明）。' :
-    !cfg.biliInspect ? '已關閉背景 AI 標註查驗（僅檢查卡片文字與既有快取）。' :
-    info?.blocked ? '暫停查詢 5 分鐘，查不到標註的影片不會因此被隱藏。' :
-    '自動查詢畫面附近推薦影片的 B 站 AI 宣告（唯讀資料、不寫入觀看紀錄）。' +
-    (info?.total ? '已查 ' + info.checked + '/' + info.total + ' 部，命中標註 ' + (info.hits || 0) + ' 部' + (info.unknown ? '，無法確認 ' + info.unknown + ' 部。' : '。') : '');
+    !reads ? '勾選 AI 標註或標籤話題時，會自動查驗畫面附近推薦影片。' :
+    !cfg.biliInspect ? '已關閉背景查驗（僅檢查卡片文字與既有快取）。' :
+    info?.blocked ? '暫停查詢 5 分鐘，查不到資料的影片不會被誤隱藏。' :
+    '自動查驗附近推薦影片（唯讀、不寫觀看紀錄）。' +
+    (info?.total ? '已查 ' + info.checked + '/' + info.total + ' 部，AI 標註 ' + (info.hits || 0) + ' 部' +
+      (cfg.hideTag ? '、標籤話題 ' + (info.tagHits || 0) + ' 部' : '') +
+      (info.unknown ? '，無法確認 ' + info.unknown + ' 部。' : '。') : '');
   $('count').textContent = status?.page ? status.count : '—';
   const diag = status?.diagnostics;
   if(yt) {
-    const inspectText = !cfg.ytInspect || cfg.mode === 'title' ? '' :
+    const inspectText = !cfg.ytInspect || !cfg.hideLabel ? '' :
       info?.blocked ? ' · 標註查驗暫停 5 分鐘' :
       info?.total ? ' · 已查 ' + info.checked + '/' + info.total + (info.unknown ? '（不明 ' + info.unknown + '）' : '') : '';
     $('labelStatus').textContent=!cfg.enabled?'本機過濾已暫停。': !status?.page?'請開啟 YouTube 首頁或播放頁。':
@@ -340,7 +394,7 @@ async function refresh(loadFields=false, preloadedPage=undefined) {
 async function update(patch) {
   const target=site;
   ++revision;
-  cfg = {...cfg, ...patch};
+  cfg = Qing.configFor(site, {...cfg, ...patch});
   const [key] = Qing.keys(site);
   writeFastCache({ lastSite: site, [key]: cfg });
   await local.set({[key]:cfg});
@@ -368,7 +422,59 @@ async function init() {
     update({limit:$('limit').valueAsNumber});
   };
   $('limit').onkeydown = event => { if (event.key === 'Enter') $('limit').blur(); };
-  for (const name of modes) $(name).onchange = () => update({[name]:$(name).value});
+  $('modeBtn').onclick = () => {
+    const next = $('modeMenu').hidden;
+    setPickerMenu('fbModeMenu', 'fbModeBtn', false);
+    setPickerMenu('modeMenu', 'modeBtn', next);
+  };
+  $('fbModeBtn').onclick = () => {
+    const next = $('fbModeMenu').hidden;
+    setPickerMenu('modeMenu', 'modeBtn', false);
+    setPickerMenu('fbModeMenu', 'fbModeBtn', next);
+  };
+  for (const name of hideFlags) {
+    $(name).onchange = () => {
+      const hideTitle = $('hideTitle').checked;
+      const hideLabel = $('hideLabel').checked;
+      const hideTag = site === 'bili' ? $('hideTag').checked : false;
+      const mode = hideTitle && hideLabel ? 'both' : hideTitle ? 'title' : hideLabel ? 'label' : 'none';
+      const patch = { hideTitle, hideLabel, hideTag, mode };
+      if (cfg.fbSame) Object.assign(patch, { fbTitle: hideTitle, fbLabel: hideLabel, fbTag: hideTag, fbSame: true });
+      update(patch);
+    };
+  }
+  for (const name of fbFlags) {
+    $(name).onchange = () => {
+      let fbTitle = $('fbTitle').checked;
+      let fbLabel = $('fbLabel').checked;
+      let fbTag = site === 'bili' ? $('fbTag').checked : false;
+      let fbCustom = $('fbCustom').checked;
+      let fbSame = $('fbSame').checked;
+      let fbAnd = $('fbAnd').checked;
+      if (name === 'fbSame' && fbSame) {
+        fbTitle = Boolean(cfg.hideTitle);
+        fbLabel = Boolean(cfg.hideLabel);
+        fbTag = site === 'bili' && Boolean(cfg.hideTag);
+        fbCustom = false;
+        fbAnd = false;
+      } else if (name === 'fbAnd' && fbAnd) {
+        fbSame = false;
+        fbLabel = true;
+        if (!fbTitle && !fbTag && !fbCustom) fbTitle = true;
+      } else if (name !== 'fbSame') {
+        fbSame = false;
+        if (!fbLabel) fbAnd = false;
+      }
+      update({ fbTitle, fbLabel, fbTag, fbCustom, fbSame, fbAnd });
+    };
+  }
+  document.addEventListener('click', ev => {
+    if (!$('modeMenu').hidden && !$('modePicker').contains(ev.target)) setPickerMenu('modeMenu', 'modeBtn', false);
+    if (!$('fbModeMenu').hidden && !$('fbModePicker').contains(ev.target)) setPickerMenu('fbModeMenu', 'fbModeBtn', false);
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape') closePickers();
+  });
   $('rules').ontoggle = () => {
     if ($('rules').open) $('rules').scrollIntoView({block:'start'});
   };

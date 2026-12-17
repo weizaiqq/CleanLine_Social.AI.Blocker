@@ -1,4 +1,4 @@
-# 清流 Cleanline v1.0.3
+# 清流 Cleanline v1.0.4
 
 > Bilibili、X、YouTube、Facebook、Instagram 與 Threads 六平台 AI 推薦過濾與靜默「不感興趣」回饋 Chrome 擴充功能（Manifest V3）
 <img width="472" height="552" alt="image" src="https://github.com/user-attachments/assets/0b751eb3-ef4f-414d-9ae6-3f6a98038ebc" />

@@ -190,7 +190,7 @@ async function processRequest(msg, sender, x, yt, fb, ig, th) {
   const today = ledger.day === day ? ledger : {};
   const count = today.count || 0, success = today.success || 0;
   if (!undo) {
-    const result = Qing.policy(cfg)(row.title,row.page,row.declared);
+    const result = Qing.policy(cfg)(row.title,row.page,row.declared,row.tags || '');
     if (!cfg.enabled || cfg.account !== account || !result?.feedback ||
         result.feedback !== row.feedback || row.id !== msg.id ||
         (yt ? cfg.ytConsent!==true || row.canSend!==true : fb ? cfg.fbConsent!==true || row.canSend!==true : ig ? cfg.igConsent!==true || row.canSend!==true : th ? cfg.thConsent!==true || row.canSend!==true : !accountFormat.test(row.mid)) ||
